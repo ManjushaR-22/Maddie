@@ -31,6 +31,8 @@ GROQ_MODELS = [
     "qwen/qwen3-32b",
 ]
 
+AVAILABLE_MODELS = HF_MODELS + GROQ_MODELS
+
 
 def _get_secret(key: str) -> str | None:
     """Read from environment first, then Streamlit secrets if available."""
