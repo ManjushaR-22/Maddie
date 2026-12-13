@@ -228,11 +228,11 @@ MOTIVATIONAL_QUOTES = [
 
 
 @st.cache_resource(show_spinner=False)
-def get_engine() -> RagEngine:
+def get_engine(_version: int = 2) -> RagEngine:
     return RagEngine()
 
 
-engine = get_engine()
+engine = get_engine(2)
 provider = engine.get_active_provider()
 
 # Initialize session management
@@ -375,6 +375,133 @@ if st.session_state.view_mode == "home":
             st.session_state.talking_mode = False
             st.session_state.view_mode = "chat"
             st.rerun()
+
+# ================= TALKING ROBO MODE (PURE VOICE, NO CHAT) =================
+elif st.session_state.get("talking_mode"):
+    import json as _json
+    import streamlit.components.v1 as components
+
+    # Check if browser sent a voice transcript via query params
+    spoken_text = st.query_params.get("voice_q", None)
+    if spoken_text:
+        del st.query_params["voice_q"]
+        messages = current_session.get("messages", [])
+        messages.append({"role": "user", "content": spoken_text})
+        with st.spinner("🧠 Meddie is thinking..."):
+            retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
+            full_response = ""
+            try:
+                for token in engine.generate_answer_stream(
+                    query=spoken_text,
+                    context_docs=retrieved_docs,
+                    chat_history=messages[:-1],
+                    model_name=selected_model,
+                    temperature=0.35,
+                ):
+                    full_response += token
+            except Exception as err:
+                full_response = f"Hey Dr. Kallu, I had a small hiccup: {err}"
+        messages.append({"role": "assistant", "content": full_response, "sources": retrieved_docs})
+        save_session(st.session_state.current_session_id, current_session.get("title", "Talking Consultation"), messages)
+        st.session_state.last_spoken_reply = full_response
+
+    reply_to_speak = st.session_state.pop(
+        "last_spoken_reply",
+        "Hello Dr. Kallu! I am Meddie, your white-coat study buddy. How are you feeling today, and what would you like to revise?",
+    )
+
+    st.markdown("""
+    <style>
+        @keyframes floatRobo {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-14px); }
+        }
+        .pure-robo-center {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 36px 20px;
+            text-align: center;
+        }
+        .pure-robo-float {
+            animation: floatRobo 3s ease-in-out infinite;
+            filter: drop-shadow(0 0 28px rgba(168, 85, 247, 0.55));
+        }
+    </style>
+    <div class="pure-robo-center">
+        <div class="pure-robo-float">
+            <svg viewBox="0 0 120 120" width="170" height="170" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                    <linearGradient id="coatGrad2" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#FFFFFF"/>
+                        <stop offset="100%" stop-color="#E2E8F0"/>
+                    </linearGradient>
+                </defs>
+                <rect x="26" y="14" width="68" height="46" rx="18" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                <rect x="33" y="22" width="54" height="30" rx="10" fill="#0F172A"/>
+                <path d="M44 36 Q48 30 52 36" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+                <path d="M68 36 Q72 30 76 36" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+                <path d="M55 43 Q60 48 65 43" stroke="#38BDF8" stroke-width="3" fill="none" stroke-linecap="round"/>
+                <rect x="19" y="30" width="7" height="14" rx="3.5" fill="#CBD5E1"/>
+                <rect x="94" y="30" width="7" height="14" rx="3.5" fill="#CBD5E1"/>
+                <path d="M32 64 C32 58 88 58 88 64 L94 104 C94 110 26 110 26 104 Z" fill="url(#coatGrad2)" stroke="#CBD5E1" stroke-width="2"/>
+                <path d="M48 62 L60 82 L72 62" fill="none" stroke="#94A3B8" stroke-width="2"/>
+                <path d="M43 62 C40 78 46 88 60 88 C74 88 80 78 77 62" fill="none" stroke="#7C3AED" stroke-width="3.5" stroke-linecap="round"/>
+                <circle cx="60" cy="92" r="5" fill="#38BDF8" stroke="#7C3AED" stroke-width="2"/>
+            </svg>
+        </div>
+        <h3 style="color:#FFFFFF; margin-top:14px;">🥼 Meddie White-Coat Robo</h3>
+        <p style="color:#C4B5FD; font-size:0.95rem;">Speaking &amp; Listening to Dr. Kallu...</p>
+    </div>
+    """, unsafe_allow_html=True)
+
+    safe_speech = _json.dumps(reply_to_speak[:1200])
+    components.html(
+        f"""
+        <div id="voice-status" style="text-align:center; color:#A78BFA; font-family:sans-serif; font-size:14px;">
+            🔊 Meddie is speaking...
+        </div>
+        <script>
+            const statusEl = document.getElementById('voice-status');
+            function startListening() {{
+                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+                if (!SpeechRecognition) {{
+                    statusEl.innerText = "🎤 Voice recognition works best in Chrome/Edge. Allow mic access when prompted.";
+                    return;
+                }}
+                const recognition = new SpeechRecognition();
+                recognition.lang = 'en-IN';
+                recognition.interimResults = false;
+                recognition.maxAlternatives = 1;
+                statusEl.innerText = "🎙️ Listening to you, Dr. Kallu... Speak now!";
+                recognition.onresult = (event) => {{
+                    const transcript = event.results[0][0].transcript;
+                    statusEl.innerText = "🧠 Analyzing: " + transcript;
+                    const url = new URL(window.parent.location.href);
+                    url.searchParams.set('voice_q', transcript);
+                    window.parent.location.href = url.toString();
+                }};
+                recognition.onerror = () => {{
+                    statusEl.innerText = "🎙️ Tap anywhere or refresh to speak again.";
+                }};
+                recognition.start();
+            }}
+
+            if ('speechSynthesis' in window) {{
+                window.speechSynthesis.cancel();
+                const utter = new SpeechSynthesisUtterance({safe_speech});
+                utter.rate = 1.02;
+                utter.pitch = 1.08;
+                utter.onend = () => {{ startListening(); }};
+                window.speechSynthesis.speak(utter);
+            }} else {{
+                startListening();
+            }}
+        </script>
+        """,
+        height=45,
+    )
 
 # ================= CHAT VIEW =================
 else:
