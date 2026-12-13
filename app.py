@@ -246,7 +246,10 @@ if "current_session_id" not in st.session_state or st.session_state.current_sess
         all_sessions = load_all_sessions()
 
 if "view_mode" not in st.session_state:
-    st.session_state.view_mode = "chat"
+    st.session_state.view_mode = "home"
+
+if "talking_mode" not in st.session_state:
+    st.session_state.talking_mode = False
 
 if "whitecoat_fx" not in st.session_state:
     st.session_state.whitecoat_fx = True
@@ -348,30 +351,73 @@ if st.session_state.view_mode == "home":
     with c1:
         st.markdown("""
         <div class="action-card-primary">
-            <h4>🩺 Talk with Meddie</h4>
-            <p style="font-size:0.9rem; opacity:0.9;">Discuss clinical cases, vent about exam stress, or revise any MBBS textbook topic.</p>
+            <h4>🤖 Talk with Meddie</h4>
+            <p style="font-size:0.9rem; opacity:0.9;">Floating cute white-coat Meddie robo that speaks answers out loud for Dr. Kallu!</p>
         </div>
         """, unsafe_allow_html=True)
-        if st.button("Open AI Chat →", key="go_chat", use_container_width=True, type="primary"):
+        if st.button("Start Talking Robo →", key="go_talk", use_container_width=True, type="primary"):
+            new_id, _ = create_new_session("Talking Consultation")
+            st.session_state.current_session_id = new_id
+            st.session_state.talking_mode = True
             st.session_state.view_mode = "chat"
             st.rerun()
 
     with c2:
         st.markdown("""
         <div class="action-card-secondary">
-            <h4>🎓 RGUHS Exam Prep</h4>
-            <p style="font-size:0.9rem; opacity:0.9;">Get 10-mark Long Essays, 5-mark Short Essays, 3-mark answers & Viva pearls.</p>
+            <h4>💬 Normal Chat • RGUHS Prep</h4>
+            <p style="font-size:0.9rem; opacity:0.9;">Classic text chat for 10-mark Long Essays, 5-mark Short Essays & Viva pearls.</p>
         </div>
         """, unsafe_allow_html=True)
-        if st.button("Start RGUHS Revision →", key="go_rguhs", use_container_width=True):
-            st.session_state.prefill_prompt = (
-                "Hi Meddie! Help me revise a high-yield RGUHS Karnataka MBBS 10-mark Long Essay topic with clinical pearls."
-            )
+        if st.button("Open Normal Chat →", key="go_chat", use_container_width=True):
+            new_id, _ = create_new_session("RGUHS Study Chat")
+            st.session_state.current_session_id = new_id
+            st.session_state.talking_mode = False
             st.session_state.view_mode = "chat"
             st.rerun()
 
 # ================= CHAT VIEW =================
 else:
+    if st.session_state.get("talking_mode"):
+        st.markdown("""
+        <style>
+            @keyframes floatRobo {
+                0%, 100% { transform: translateY(0px); }
+                50% { transform: translateY(-10px); }
+            }
+            .robo-stage {
+                display: flex;
+                align-items: center;
+                gap: 18px;
+                background: linear-gradient(135deg, rgba(109, 40, 217, 0.25), rgba(17, 17, 31, 0.85));
+                border: 1px solid rgba(167, 139, 250, 0.4);
+                border-radius: 20px;
+                padding: 14px 20px;
+                margin-bottom: 16px;
+            }
+            .robo-avatar {
+                font-size: 2.8rem;
+                animation: floatRobo 3s ease-in-out infinite;
+                background: radial-gradient(circle, rgba(255,255,255,0.95) 0%, rgba(221,214,254,0.85) 100%);
+                border-radius: 50%;
+                width: 68px;
+                height: 68px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                box-shadow: 0 0 20px rgba(168, 85, 247, 0.6);
+                flex-shrink: 0;
+            }
+        </style>
+        <div class="robo-stage">
+            <div class="robo-avatar">🤖</div>
+            <div>
+                <div style="font-weight:700; color:#FFFFFF; font-size:1.02rem;">🥼 Meddie White-Coat Robo • Voice Active</div>
+                <div style="color:#C4B5FD; font-size:0.86rem;">Ask anything below — I'll speak my answer out loud for you, Dr. Kallu!</div>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
     messages = current_session.get("messages", [])
     for msg in messages:
         role = msg.get("role")
@@ -478,3 +524,22 @@ else:
             current_session.get("title", "New Consultation"),
             messages,
         )
+
+        if st.session_state.get("talking_mode") and full_response:
+            import json as _json
+            import streamlit.components.v1 as components
+            safe_speech = _json.dumps(full_response[:1200])
+            components.html(
+                f"""
+                <script>
+                    if ('speechSynthesis' in window) {{
+                        window.speechSynthesis.cancel();
+                        const utter = new SpeechSynthesisUtterance({safe_speech});
+                        utter.rate = 1.02;
+                        utter.pitch = 1.08;
+                        window.speechSynthesis.speak(utter);
+                    }}
+                </script>
+                """,
+                height=0,
+            )

@@ -177,20 +177,26 @@ class RagEngine:
         provider = self.get_active_provider()
 
         if provider == "huggingface":
-            hf_model = model_name or DEFAULT_HF_MODEL
-            client = InferenceClient(token=self.hf_token)
-            messages = self._build_openai_messages(query, context_docs, chat_history)
-            stream = client.chat_completion(
-                model=hf_model,
-                messages=messages,
-                max_tokens=1400,
-                temperature=temperature,
-                stream=True,
-            )
-            for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-                    yield chunk.choices[0].delta.content
-            return
+            try:
+                hf_model = model_name or DEFAULT_HF_MODEL
+                client = InferenceClient(token=self.hf_token)
+                messages = self._build_openai_messages(query, context_docs, chat_history)
+                stream = client.chat_completion(
+                    model=hf_model,
+                    messages=messages,
+                    max_tokens=1400,
+                    temperature=temperature,
+                    stream=True,
+                )
+                for chunk in stream:
+                    if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+                        yield chunk.choices[0].delta.content
+                return
+            except Exception as hf_err:
+                if self.groq_api_key:
+                    provider = "groq"
+                else:
+                    raise hf_err
 
         if provider == "groq":
             groq_model = model_name if model_name and "/" not in model_name else DEFAULT_GROQ_MODEL
