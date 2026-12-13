@@ -36,8 +36,14 @@ st.markdown("""
     /* Hide Streamlit default menus, code-access toolbar & footer */
     #MainMenu {visibility: hidden !important;}
     footer {visibility: hidden !important;}
-    [data-testid="stToolbar"] {display: none !important;}
+    [data-testid="stToolbarActions"] {display: none !important;}
     [data-testid="stDecoration"] {display: none !important;}
+    [data-testid="stSidebarCollapsedControl"],
+    [data-testid="collapsedControl"] {
+        display: flex !important;
+        visibility: visible !important;
+        color: #C4B5FD !important;
+    }
 
     /* Deep Dark Purple Background */
     .stApp {
