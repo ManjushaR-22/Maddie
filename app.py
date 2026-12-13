@@ -1,325 +1,472 @@
 import streamlit as st
 import sys
+import html
 from pathlib import Path
-from datetime import datetime
 
 # Ensure root directory is in sys.path
 root_dir = Path(__file__).resolve().parent
 if str(root_dir) not in sys.path:
     sys.path.insert(0, str(root_dir))
 
-from src.rag.config import get_groq_api_key, DEFAULT_LLM_MODEL
+from src.rag.config import (
+    DEFAULT_HF_MODEL,
+    DEFAULT_GROQ_MODEL,
+    HF_MODELS,
+    GROQ_MODELS,
+)
 from src.rag.engine import RagEngine
-from src.rag.embeddings import EmbeddingManager
-from src.rag.vectorstore import VectorStore
 from src.rag.chat_history import (
     load_all_sessions,
     save_session,
     create_new_session,
     delete_session,
-    MEDDIE_WELCOME_MESSAGE,
 )
 
 # Configure Streamlit page
 st.set_page_config(
-    page_title="Meddie - Dr. Kallu's Medical AI Mentor",
+    page_title="Meddie • Dr. Kallu's AI Medical Mentor",
     page_icon="🩺",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-# Custom CSS for chat layout & styling
+# ================= DARK PURPLE REFERENCE UI + WHITE COAT FX CSS =================
 st.markdown("""
 <style>
-    /* Global styles */
+    /* Hide Streamlit default menus, code-access toolbar & footer */
+    #MainMenu {visibility: hidden !important;}
+    footer {visibility: hidden !important;}
+    [data-testid="stToolbar"] {display: none !important;}
+    [data-testid="stDecoration"] {display: none !important;}
+
+    /* Deep Dark Purple Background */
+    .stApp {
+        background: radial-gradient(circle at 50% 0%, #1E113A 0%, #0B0B14 55%, #07070D 100%);
+        color: #F8FAFC;
+    }
+
     .block-container {
-        padding-top: 1.8rem;
+        padding-top: 1.5rem;
         padding-bottom: 3rem;
-        max-width: 950px;
+        max-width: 960px;
     }
-    
-    /* Header Card */
-    .meddie-header {
-        background: linear-gradient(135deg, #0d47a1 0%, #1976d2 50%, #42a5f5 100%);
-        color: white;
-        padding: 20px 24px;
-        border-radius: 14px;
-        margin-bottom: 20px;
-        box-shadow: 0 4px 12px rgba(13, 71, 161, 0.15);
+
+    /* White Coat FX: Crisp glowing clinical aura */
+    @keyframes whitecoatPulse {
+        0% { box-shadow: 0 0 12px rgba(255, 255, 255, 0.25), 0 0 28px rgba(139, 92, 246, 0.35); }
+        50% { box-shadow: 0 0 22px rgba(255, 255, 255, 0.55), 0 0 42px rgba(168, 85, 247, 0.65); }
+        100% { box-shadow: 0 0 12px rgba(255, 255, 255, 0.25), 0 0 28px rgba(139, 92, 246, 0.35); }
     }
-    .meddie-header h2 {
-        color: white !important;
-        margin: 0;
-        font-size: 1.7rem;
-        font-weight: 700;
-        display: flex;
+
+    .whitecoat-badge {
+        display: inline-flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
+        background: linear-gradient(135deg, rgba(255,255,255,0.95), rgba(241,245,249,0.9));
+        color: #1E1B4B;
+        padding: 6px 16px;
+        border-radius: 999px;
+        font-size: 0.82rem;
+        font-weight: 700;
+        letter-spacing: 0.3px;
+        border: 1px solid rgba(255,255,255,0.8);
+        animation: whitecoatPulse 3.2s infinite ease-in-out;
+        margin-bottom: 10px;
     }
-    .meddie-header p {
-        color: #e3f2fd !important;
-        margin: 6px 0 0 0;
+
+    /* Top Status Bar */
+    .top-nav-bar {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 10px 18px;
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(139, 92, 246, 0.25);
+        border-radius: 16px;
+        margin-bottom: 18px;
+        backdrop-filter: blur(12px);
+    }
+    .online-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.82rem;
+        color: #C4B5FD;
+        font-weight: 600;
+    }
+    .online-dot {
+        width: 8px;
+        height: 8px;
+        background-color: #34D399;
+        border-radius: 50%;
+        box-shadow: 0 0 8px #34D399;
+    }
+
+    /* Hero Greeting Card (Reference Home Screen) */
+    .hero-card {
+        background: linear-gradient(145deg, rgba(109, 40, 217, 0.28) 0%, rgba(17, 17, 31, 0.9) 100%);
+        border: 1px solid rgba(167, 139, 250, 0.35);
+        border-radius: 24px;
+        padding: 28px 26px;
+        margin-bottom: 22px;
+        box-shadow: 0 12px 32px rgba(91, 33, 182, 0.25);
+    }
+    .hero-greeting {
+        font-size: 1.05rem;
+        color: #DDD6FE;
+        margin-bottom: 4px;
+    }
+    .hero-title {
+        font-size: 2rem;
+        font-weight: 800;
+        color: #FFFFFF;
+        margin: 0 0 10px 0;
+        line-height: 1.2;
+    }
+    .hero-sub {
         font-size: 0.95rem;
+        color: #C4B5FD;
+        margin: 0;
     }
-    
-    /* User Message Container (Aligned Right) */
+
+    /* Quick Action Cards */
+    .action-card-primary {
+        background: linear-gradient(135deg, #5B21B6 0%, #7C3AED 100%);
+        border-radius: 20px;
+        padding: 20px;
+        color: white;
+        border: 1px solid rgba(255,255,255,0.18);
+        box-shadow: 0 8px 24px rgba(124, 58, 237, 0.35);
+    }
+    .action-card-secondary {
+        background: linear-gradient(135deg, #7C3AED 0%, #A855F7 100%);
+        border-radius: 20px;
+        padding: 20px;
+        color: white;
+        border: 1px solid rgba(255,255,255,0.18);
+    }
+
+    /* Chat Bubbles (Reference Chat Screen) */
     .user-container {
         display: flex;
         justify-content: flex-end;
         margin: 14px 0;
     }
     .user-bubble {
-        background: linear-gradient(135deg, #1565c0, #1976d2);
-        color: white !important;
-        padding: 12px 18px;
+        background: #1E1E2E;
+        border: 1px solid rgba(167, 139, 250, 0.25);
+        color: #F8FAFC !important;
+        padding: 14px 18px;
         border-radius: 18px 18px 4px 18px;
-        max-width: 80%;
-        box-shadow: 0 2px 8px rgba(21, 101, 192, 0.2);
-        font-size: 0.98rem;
-        line-height: 1.5;
+        max-width: 82%;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+        font-size: 0.96rem;
+        line-height: 1.55;
         word-wrap: break-word;
     }
     .user-label {
-        font-size: 0.78rem;
+        font-size: 0.76rem;
         font-weight: 700;
-        color: #bbdefb;
-        margin-bottom: 4px;
-        text-align: right;
+        color: #C4B5FD;
+        margin-bottom: 5px;
+    }
+
+    .meddie-bubble {
+        background: linear-gradient(135deg, #5B21B6 0%, #6D28D9 55%, #7C3AED 100%);
+        color: #FFFFFF !important;
+        padding: 16px 20px;
+        border-radius: 18px 18px 18px 4px;
+        box-shadow: 0 6px 20px rgba(109, 40, 217, 0.35);
+        border: 1px solid rgba(255, 255, 255, 0.14);
+        font-size: 0.96rem;
+        line-height: 1.6;
+        margin: 8px 0 14px 0;
     }
 
     /* Source citations */
     .source-card {
-        border-left: 3px solid #1976d2;
-        background-color: rgba(25, 118, 210, 0.05);
+        border-left: 3px solid #A855F7;
+        background-color: rgba(139, 92, 246, 0.1);
         padding: 10px 14px;
         margin: 6px 0;
-        border-radius: 4px;
-        font-size: 0.88rem;
+        border-radius: 8px;
+        font-size: 0.86rem;
+        color: #E2E8F0;
     }
     .source-title {
-        font-weight: 600;
-        color: #1565c0;
+        font-weight: 700;
+        color: #DDD6FE;
         margin-bottom: 4px;
     }
 
-    /* Sidebar History Button Styling */
-    .stSidebar .stButton button {
-        border-radius: 8px;
-        text-align: left;
+    /* Sidebar styling */
+    [data-testid="stSidebar"] {
+        background-color: #0E0E1A;
+        border-right: 1px solid rgba(139, 92, 246, 0.2);
     }
-    
-    /* Sticky chat input */
-    .stChatInput {
-        padding-top: 10px;
+    .stSidebar .stButton button {
+        border-radius: 10px;
+        text-align: left;
     }
 </style>
 """, unsafe_allow_html=True)
 
-# Motivational quotes for Dr. Kallu
 MOTIVATIONAL_QUOTES = [
-    "“Wherever the art of Medicine is loved, there is also a love of Humanity.” — Hippocrates",
-    "“The good physician treats the disease; the great physician treats the patient who has the disease.” — Sir William Osler",
-    "“Every case sheet you study, Dr. Kallu, is a life you will one day touch.”",
-    "“Medicine is a journey of persistence. Take a deep breath; you are doing exceptional work, Dr. Kallu!”",
+    "“Every patient you heal tomorrow begins with the chapter you master today, Dr. Kallu.” 💜",
+    "“Wear that white coat with pride, Dr. Kallu — you are built for medicine.” 🩺",
+    "“RGUHS exams are just stepping stones. Breathe, trust your prep, and shine, Dr. Kallu!” ✨",
+    "“Hard nights in MBBS create the sharpest clinicians. I'm always in your corner, Dr. Kallu!” 🌟",
 ]
 
-import random
 
-# Cache RAG Engine
 @st.cache_resource(show_spinner=False)
 def get_engine() -> RagEngine:
     return RagEngine()
 
-# Verify API key
-try:
-    _ = get_groq_api_key()
-except ValueError as e:
-    st.error(f"⚠️ Configuration error: {e}")
-    st.stop()
 
 engine = get_engine()
+provider = engine.get_active_provider()
 
 # Initialize session management
 all_sessions = load_all_sessions()
-
 if "current_session_id" not in st.session_state or st.session_state.current_session_id not in all_sessions:
     if all_sessions:
-        first_id = next(iter(all_sessions))
-        st.session_state.current_session_id = first_id
+        st.session_state.current_session_id = next(iter(all_sessions))
     else:
         new_id, _ = create_new_session()
         st.session_state.current_session_id = new_id
         all_sessions = load_all_sessions()
 
+if "view_mode" not in st.session_state:
+    st.session_state.view_mode = "chat"
+
+if "whitecoat_fx" not in st.session_state:
+    st.session_state.whitecoat_fx = True
+
 current_session = all_sessions[st.session_state.current_session_id]
 
-# ================= SIDE DRAWER =================
+# ================= SIDEBAR =================
 with st.sidebar:
-    st.markdown("### 🩺 **Meddie**")
-    st.caption("AI Medical Study Partner for **Dr. Kallu**")
+    st.markdown("### 🩺 **Meddie AI**")
+    st.caption("Personal AI Buddy for **Dr. Kallu** • RGUHS MBBS")
 
-    # + New Chat Button
-    if st.button("➕ **New Chat**", use_container_width=True, type="primary"):
+    col_nav1, col_nav2 = st.columns(2)
+    with col_nav1:
+        if st.button("🏠 Home", use_container_width=True):
+            st.session_state.view_mode = "home"
+            st.rerun()
+    with col_nav2:
+        if st.button("💬 Chat", use_container_width=True, type="primary"):
+            st.session_state.view_mode = "chat"
+            st.rerun()
+
+    if st.button("➕ **New Consultation**", use_container_width=True):
         new_id, _ = create_new_session()
         st.session_state.current_session_id = new_id
+        st.session_state.view_mode = "chat"
         st.rerun()
 
     st.markdown("---")
-    st.subheader("📜 **Consultation History**")
+    st.session_state.whitecoat_fx = st.toggle("🥼 White Coat FX", value=st.session_state.whitecoat_fx)
 
-    if not all_sessions:
-        st.caption("No saved chats yet.")
+    if provider == "huggingface":
+        selected_model = st.selectbox("🤗 Hugging Face Model", HF_MODELS, index=0)
+    elif provider == "groq":
+        selected_model = st.selectbox("⚡ Groq Model", GROQ_MODELS, index=0)
     else:
-        for sess_id, sess_info in list(all_sessions.items()):
-            col_sess, col_del = st.columns([0.85, 0.15])
-            is_active = (sess_id == st.session_state.current_session_id)
-            title = sess_info.get("title", "Case")
-            time_str = sess_info.get("updated_at", "")
-            
-            # Display title with active marker
-            button_label = f"📌 {title}" if is_active else f"💬 {title}"
-            with col_sess:
-                if st.button(button_label, key=f"sess_{sess_id}", use_container_width=True):
-                    st.session_state.current_session_id = sess_id
-                    st.rerun()
-            with col_del:
-                if st.button("🗑️", key=f"del_{sess_id}", help="Delete this chat"):
-                    delete_session(sess_id)
-                    all_sessions = load_all_sessions()
-                    if st.session_state.current_session_id == sess_id:
-                        if all_sessions:
-                            st.session_state.current_session_id = next(iter(all_sessions))
-                        else:
-                            new_id, _ = create_new_session()
-                            st.session_state.current_session_id = new_id
-                    st.rerun()
+        selected_model = DEFAULT_HF_MODEL
+        st.warning("Add `HF_TOKEN` or `GROQ_API_KEY` in `.env` or Streamlit Secrets.")
 
     st.markdown("---")
-    # Quick medical knowledge base stats
+    st.subheader("📜 **History**")
+    for sess_id, sess_info in list(all_sessions.items()):
+        col_sess, col_del = st.columns([0.82, 0.18])
+        is_active = sess_id == st.session_state.current_session_id
+        title = sess_info.get("title", "Case")
+        button_label = f"📌 {title}" if is_active else f"💬 {title}"
+        with col_sess:
+            if st.button(button_label, key=f"sess_{sess_id}", use_container_width=True):
+                st.session_state.current_session_id = sess_id
+                st.session_state.view_mode = "chat"
+                st.rerun()
+        with col_del:
+            if st.button("🗑️", key=f"del_{sess_id}", help="Delete chat"):
+                delete_session(sess_id)
+                all_sessions = load_all_sessions()
+                if st.session_state.current_session_id == sess_id:
+                    if all_sessions:
+                        st.session_state.current_session_id = next(iter(all_sessions))
+                    else:
+                        new_id, _ = create_new_session()
+                        st.session_state.current_session_id = new_id
+                st.rerun()
+
+    st.markdown("---")
     kb_count = engine.vector_store.count()
-    st.caption(f"📚 Knowledge Base: **{kb_count} clinical chunks** indexed")
-    st.caption("✨ Dedicated to **Dr. Kallu's** medical excellence")
+    st.caption(f"📚 MBBS Textbook Chunks: **{kb_count}**")
+    st.caption("🎓 Syllabus: **RGUHS Karnataka**")
 
-# ================= MAIN CHAT DISPLAY =================
-
-# Header Banner
-quote_index = hash(st.session_state.current_session_id) % len(MOTIVATIONAL_QUOTES)
-daily_quote = MOTIVATIONAL_QUOTES[quote_index]
-
+# ================= TOP BAR =================
+whitecoat_html = (
+    '<div class="whitecoat-badge">🥼 White Coat FX Active • Dr. Kallu</div>'
+    if st.session_state.whitecoat_fx
+    else ""
+)
 st.markdown(f"""
-<div class="meddie-header">
-    <h2>🩺 Meddie</h2>
-    <p><em>{daily_quote}</em></p>
+<div class="top-nav-bar">
+    <div>
+        <strong style="font-size:1.05rem; color:#FFFFFF;">🩺 Meddie</strong>
+        <span style="color:#A78BFA; font-size:0.85rem; margin-left:8px;">RGUHS MBBS Mentor</span>
+    </div>
+    <div class="online-pill">
+        <span class="online-dot"></span> Online for Dr. Kallu
+    </div>
 </div>
+{whitecoat_html}
 """, unsafe_allow_html=True)
 
-# Render Messages: User on RIGHT, Meddie on LEFT
-messages = current_session.get("messages", [])
+# ================= HOME / DASHBOARD VIEW =================
+if st.session_state.view_mode == "home":
+    quote_index = hash(st.session_state.current_session_id) % len(MOTIVATIONAL_QUOTES)
+    st.markdown(f"""
+    <div class="hero-card">
+        <div class="hero-greeting">Hi, Dr. Kallu 👋</div>
+        <div class="hero-title">How may I help you today?</div>
+        <p class="hero-sub">{MOTIVATIONAL_QUOTES[quote_index]}</p>
+    </div>
+    """, unsafe_allow_html=True)
 
-for msg in messages:
-    role = msg.get("role")
-    content = msg.get("content", "")
-    sources = msg.get("sources", [])
+    c1, c2 = st.columns(2)
+    with c1:
+        st.markdown("""
+        <div class="action-card-primary">
+            <h4>🩺 Talk with Meddie</h4>
+            <p style="font-size:0.9rem; opacity:0.9;">Discuss clinical cases, vent about exam stress, or revise any MBBS textbook topic.</p>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Open AI Chat →", key="go_chat", use_container_width=True, type="primary"):
+            st.session_state.view_mode = "chat"
+            st.rerun()
 
-    if role == "user":
-        # User message: aligned to the RIGHT
+    with c2:
+        st.markdown("""
+        <div class="action-card-secondary">
+            <h4>🎓 RGUHS Exam Prep</h4>
+            <p style="font-size:0.9rem; opacity:0.9;">Get 10-mark Long Essays, 5-mark Short Essays, 3-mark answers & Viva pearls.</p>
+        </div>
+        """, unsafe_allow_html=True)
+        if st.button("Start RGUHS Revision →", key="go_rguhs", use_container_width=True):
+            st.session_state.prefill_prompt = (
+                "Hi Meddie! Help me revise a high-yield RGUHS Karnataka MBBS 10-mark Long Essay topic with clinical pearls."
+            )
+            st.session_state.view_mode = "chat"
+            st.rerun()
+
+# ================= CHAT VIEW =================
+else:
+    messages = current_session.get("messages", [])
+    for msg in messages:
+        role = msg.get("role")
+        content = msg.get("content", "")
+        sources = msg.get("sources", [])
+
+        if role == "user":
+            safe_content = html.escape(content).replace("\n", "<br>")
+            st.markdown(f"""
+            <div class="user-container">
+                <div class="user-bubble">
+                    <div class="user-label">Dr. Kallu 🥼</div>
+                    <div>{safe_content}</div>
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+        else:
+            with st.chat_message("assistant", avatar="🩺"):
+                st.markdown(f'<div class="meddie-bubble">{content}</div>', unsafe_allow_html=True)
+                if sources:
+                    with st.expander(f"📚 MBBS Textbook References ({len(sources)} sources)", expanded=False):
+                        for s in sources:
+                            meta = s.get("metadata", {})
+                            src_name = meta.get("file_name") or meta.get("source", "MBBS Textbook")
+                            page = meta.get("page")
+                            page_str = f" • Page {page}" if page is not None else ""
+                            st.markdown(f"""
+                            <div class="source-card">
+                                <div class="source-title">📄 {src_name}{page_str}</div>
+                                <div>{html.escape(s.get('content', ''))}</div>
+                            </div>
+                            """, unsafe_allow_html=True)
+
+    prefill = st.session_state.pop("prefill_prompt", None)
+    prompt = st.chat_input("Ask Meddie about MBBS topics, RGUHS questions, or how you're feeling...")
+    if not prompt and prefill:
+        prompt = prefill
+
+    if prompt:
+        messages.append({"role": "user", "content": prompt})
+        safe_prompt = html.escape(prompt).replace("\n", "<br>")
         st.markdown(f"""
         <div class="user-container">
             <div class="user-bubble">
-                <div class="user-label">Dr. Kallu 👨‍⚕️</div>
-                <div>{content}</div>
+                <div class="user-label">Dr. Kallu 🥼</div>
+                <div>{safe_prompt}</div>
             </div>
         </div>
         """, unsafe_allow_html=True)
-    else:
-        # Meddie message: aligned to the LEFT
+
         with st.chat_message("assistant", avatar="🩺"):
-            st.markdown(content)
-            
-            # Show sources if any
-            if sources:
-                with st.expander(f"📚 Clinical References ({len(sources)} sources cited)", expanded=False):
-                    for s in sources:
+            with st.spinner("Meddie is consulting your MBBS textbooks with care..."):
+                retrieved_docs = engine.retrieve(query=prompt, top_k=4)
+
+            response_placeholder = st.empty()
+            full_response = ""
+
+            try:
+                stream_gen = engine.generate_answer_stream(
+                    query=prompt,
+                    context_docs=retrieved_docs,
+                    chat_history=messages[:-1],
+                    model_name=selected_model,
+                    temperature=0.35,
+                )
+                for token in stream_gen:
+                    full_response += token
+                    response_placeholder.markdown(
+                        f'<div class="meddie-bubble">{full_response}▌</div>',
+                        unsafe_allow_html=True,
+                    )
+                response_placeholder.markdown(
+                    f'<div class="meddie-bubble">{full_response}</div>',
+                    unsafe_allow_html=True,
+                )
+            except Exception as err:
+                full_response = (
+                    f"Hey Dr. Kallu 💜 I hit a small technical hiccup: `{err}`. "
+                    "Please check that `HF_TOKEN` or `GROQ_API_KEY` is set in your `.env` or Streamlit Secrets, and we'll get right back to studying!"
+                )
+                response_placeholder.error(full_response)
+
+            if retrieved_docs:
+                with st.expander(f"📚 MBBS Textbook References ({len(retrieved_docs)} sources)", expanded=False):
+                    for s in retrieved_docs:
                         meta = s.get("metadata", {})
-                        src_name = meta.get("file_name") or meta.get("source", "Medical Reference")
+                        src_name = meta.get("file_name") or meta.get("source", "MBBS Textbook")
                         page = meta.get("page")
                         page_str = f" • Page {page}" if page is not None else ""
                         st.markdown(f"""
                         <div class="source-card">
                             <div class="source-title">📄 {src_name}{page_str}</div>
-                            <div>{s.get('content', '')}</div>
+                            <div>{html.escape(s.get('content', ''))}</div>
                         </div>
                         """, unsafe_allow_html=True)
 
-# Chat Input Box
-if prompt := st.chat_input("Ask Meddie about cases, symptoms, differentials, or exam topics..."):
-    # 1. Add User Message
-    messages.append({
-        "role": "user",
-        "content": prompt,
-    })
-
-    # Render user message right away
-    st.markdown(f"""
-    <div class="user-container">
-        <div class="user-bubble">
-            <div class="user-label">Dr. Kallu 👨‍⚕️</div>
-            <div>{prompt}</div>
-        </div>
-    </div>
-    """, unsafe_allow_html=True)
-
-    # 2. Meddie Response on Left
-    with st.chat_message("assistant", avatar="🩺"):
-        with st.spinner("Meddie is consulting clinical records and notes..."):
-            retrieved_docs = engine.retrieve(query=prompt, top_k=4)
-
-        response_placeholder = st.empty()
-        full_response = ""
-
-        try:
-            stream_gen = engine.generate_answer_stream(
-                query=prompt,
-                context_docs=retrieved_docs,
-                chat_history=messages[:-1],
-                model_name=DEFAULT_LLM_MODEL,
-                temperature=0.3,
-            )
-            for token in stream_gen:
-                full_response += token
-                response_placeholder.markdown(full_response + "▌")
-            response_placeholder.markdown(full_response)
-        except Exception as err:
-            full_response = (
-                f"Hello Dr. Kallu! I encountered a small hiccup retrieving that detail: `{err}`. "
-                "Let's try asking that again or check another case together!"
-            )
-            response_placeholder.error(full_response)
-
-        # Show sources
-        if retrieved_docs:
-            with st.expander(f"📚 Clinical References ({len(retrieved_docs)} sources cited)", expanded=False):
-                for s in retrieved_docs:
-                    meta = s.get("metadata", {})
-                    src_name = meta.get("file_name") or meta.get("source", "Medical Reference")
-                    page = meta.get("page")
-                    page_str = f" • Page {page}" if page is not None else ""
-                    st.markdown(f"""
-                    <div class="source-card">
-                        <div class="source-title">📄 {src_name}{page_str}</div>
-                        <div>{s.get('content', '')}</div>
-                    </div>
-                    """, unsafe_allow_html=True)
-
-    # 3. Save assistant message and update session history on disk
-    messages.append({
-        "role": "assistant",
-        "content": full_response,
-        "sources": retrieved_docs,
-    })
-
-    save_session(
-        session_id=st.session_state.current_session_id,
-        title=current_session.get("title", "Consultation"),
-        messages=messages,
-    )
+        messages.append({
+            "role": "assistant",
+            "content": full_response,
+            "sources": retrieved_docs,
+        })
+        save_session(
+            st.session_state.current_session_id,
+            current_session.get("title", "New Consultation"),
+            messages,
+        )

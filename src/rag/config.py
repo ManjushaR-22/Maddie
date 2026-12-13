@@ -13,19 +13,44 @@ TEXT_DIR = DATA_DIR / "text_files"
 
 DEFAULT_COLLECTION = "pdf_documents"
 DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
-DEFAULT_LLM_MODEL = "openai/gpt-oss-20b"
 
-AVAILABLE_MODELS = [
-    "openai/gpt-oss-20b",
-    "qwen/qwen3.8-27b",
-    "openai/gpt-oss-120b",
+# Hugging Face & Groq Models
+DEFAULT_HF_MODEL = "Qwen/Qwen2.5-72B-Instruct"
+DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_LLM_MODEL = DEFAULT_HF_MODEL
+
+HF_MODELS = [
+    "Qwen/Qwen2.5-72B-Instruct",
+    "meta-llama/Llama-3.3-70B-Instruct",
+    "mistralai/Mistral-7B-Instruct-v0.3",
 ]
 
-def get_groq_api_key() -> str:
-    """Retrieve Groq API key from environment variables, checking both standard and user variations."""
-    key = os.getenv("GROQ_API_KEY") or os.getenv("GROK_API_KEY")
-    if not key:
-        raise ValueError(
-            "Groq API Key not found. Please set GROQ_API_KEY or GROK_API_KEY in your .env file."
-        )
-    return key
+GROQ_MODELS = [
+    "llama-3.3-70b-versatile",
+    "openai/gpt-oss-20b",
+    "qwen/qwen3-32b",
+]
+
+
+def _get_secret(key: str) -> str | None:
+    """Read from environment first, then Streamlit secrets if available."""
+    val = os.getenv(key)
+    if val:
+        return val.strip()
+    try:
+        import streamlit as st
+        if key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return None
+
+
+def get_hf_token() -> str | None:
+    """Retrieve Hugging Face API token from env or Streamlit secrets."""
+    return _get_secret("HF_TOKEN") or _get_secret("HUGGINGFACEHUB_API_TOKEN")
+
+
+def get_groq_api_key() -> str | None:
+    """Retrieve Groq API key from env or Streamlit secrets."""
+    return _get_secret("GROQ_API_KEY") or _get_secret("GROK_API_KEY")
