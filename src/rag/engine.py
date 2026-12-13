@@ -211,7 +211,7 @@ class RagEngine:
                 stream = client.chat_completion(
                     model=hf_model,
                     messages=messages,
-                    max_tokens=1400,
+                    max_tokens=300 if voice_mode else 1400,
                     temperature=temperature,
                     stream=True,
                 )
@@ -231,6 +231,7 @@ class RagEngine:
                 model=groq_model,
                 groq_api_key=self.groq_api_key,
                 temperature=temperature,
+                max_tokens=300 if voice_mode else None,
                 streaming=True,
             )
             messages = self._build_langchain_messages(
@@ -252,7 +253,7 @@ class RagEngine:
             client = Groq(api_key=self.groq_api_key)
             transcription = client.audio.transcriptions.create(
                 file=("voice.wav", audio_bytes),
-                model="whisper-large-v3",
+                model="whisper-large-v3-turbo",
             )
             return transcription.text.strip()
 

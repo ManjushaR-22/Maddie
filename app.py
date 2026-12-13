@@ -673,39 +673,44 @@ elif st.session_state.get("talking_mode"):
     audio_val = st.audio_input("🎙️ Tap mic to speak to Meddie, Dr. Kallu", key=f"mic_{st.session_state.mic_counter}")
     if audio_val is not None:
         audio_bytes = audio_val.getvalue()
-        render_meddie_stage("focused", "🎧 Listening carefully to your voice, Dr. Kallu...")
-        try:
-            spoken_text = engine.transcribe_audio(audio_bytes)
-        except Exception as err:
-            spoken_text = None
-            render_meddie_stage("sad", "Oops, I couldn't hear that clearly.")
-            st.error(f"Voice error: {err}")
-
-        if spoken_text:
-            render_meddie_stage("curious", f"🤔 Thinking about: “{spoken_text}”")
-            vhist = st.session_state.voice_history
-            vhist.append({"role": "user", "content": spoken_text})
-            retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
-            raw_response = ""
+        with st.spinner("🎧 Listening & analyzing..."):
             try:
-                for token in engine.generate_answer_stream(
-                    query=spoken_text,
-                    context_docs=retrieved_docs,
-                    chat_history=vhist[:-1],
-                    model_name=selected_model,
-                    temperature=0.45,
-                    voice_mode=True,
-                ):
-                    raw_response += token
+                spoken_text = engine.transcribe_audio(audio_bytes)
             except Exception as err:
-                raw_response = f"[EMOTION:sad] Hey Dr. Kallu, I had a small hiccup: {err}"
+                spoken_text = None
+                st.session_state.meddie_expression = "sad"
+                st.error(f"Voice error: {err}")
 
-            reply_expr, clean_reply = extract_emotion_and_text(raw_response, spoken_text)
-            st.session_state.meddie_expression = reply_expr
-            vhist.append({"role": "assistant", "content": clean_reply})
-            st.session_state.pending_speech = clean_reply
-            st.session_state.mic_counter += 1
-            st.rerun()
+            if spoken_text:
+                vhist = st.session_state.voice_history
+                vhist.append({"role": "user", "content": spoken_text})
+                # Fast path: skip heavy vector search for short casual/emotional phrases
+                words = spoken_text.strip().split()
+                is_casual = len(words) <= 4 and any(
+                    w in spoken_text.lower()
+                    for w in ["hi", "hello", "hey", "thank", "thanks", "angry", "sad", "tired", "happy", "love", "ok", "okay", "bye"]
+                )
+                retrieved_docs = [] if is_casual else engine.retrieve(query=spoken_text, top_k=2)
+                raw_response = ""
+                try:
+                    for token in engine.generate_answer_stream(
+                        query=spoken_text,
+                        context_docs=retrieved_docs,
+                        chat_history=vhist[:-1],
+                        model_name=selected_model,
+                        temperature=0.45,
+                        voice_mode=True,
+                    ):
+                        raw_response += token
+                except Exception as err:
+                    raw_response = f"[EMOTION:sad] Hey Dr. Kallu, I had a small hiccup: {err}"
+
+                reply_expr, clean_reply = extract_emotion_and_text(raw_response, spoken_text)
+                st.session_state.meddie_expression = reply_expr
+                vhist.append({"role": "assistant", "content": clean_reply})
+                st.session_state.pending_speech = clean_reply
+                st.session_state.mic_counter += 1
+                st.rerun()
 
     col_stop1, col_stop2, col_stop3 = st.columns([1, 1, 1])
     with col_stop2:
