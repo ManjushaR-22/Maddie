@@ -381,33 +381,43 @@ elif st.session_state.get("talking_mode"):
     import json as _json
     import streamlit.components.v1 as components
 
-    # Check if browser sent a voice transcript via query params
-    spoken_text = st.query_params.get("voice_q", None)
-    if spoken_text:
-        del st.query_params["voice_q"]
-        messages = current_session.get("messages", [])
-        messages.append({"role": "user", "content": spoken_text})
-        with st.spinner("🧠 Meddie is thinking..."):
-            retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
-            full_response = ""
-            try:
-                for token in engine.generate_answer_stream(
-                    query=spoken_text,
-                    context_docs=retrieved_docs,
-                    chat_history=messages[:-1],
-                    model_name=selected_model,
-                    temperature=0.35,
-                ):
-                    full_response += token
-            except Exception as err:
-                full_response = f"Hey Dr. Kallu, I had a small hiccup: {err}"
-        messages.append({"role": "assistant", "content": full_response, "sources": retrieved_docs})
-        save_session(st.session_state.current_session_id, current_session.get("title", "Talking Consultation"), messages)
-        st.session_state.last_spoken_reply = full_response
+    # Native mic input (works reliably on Streamlit Cloud with mic permissions)
+    audio_val = st.audio_input("🎙️ Tap mic to speak to Meddie, Dr. Kallu")
+    if audio_val is not None:
+        audio_bytes = audio_val.getvalue()
+        audio_hash = hash(audio_bytes)
+        if st.session_state.get("last_audio_hash") != audio_hash:
+            st.session_state.last_audio_hash = audio_hash
+            with st.spinner("🎧 Listening & analyzing your MBBS textbooks..."):
+                try:
+                    spoken_text = engine.transcribe_audio(audio_bytes)
+                except Exception as err:
+                    spoken_text = None
+                    st.error(f"Voice error: {err}")
+
+            if spoken_text:
+                messages = current_session.get("messages", [])
+                messages.append({"role": "user", "content": spoken_text})
+                retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
+                full_response = ""
+                try:
+                    for token in engine.generate_answer_stream(
+                        query=spoken_text,
+                        context_docs=retrieved_docs,
+                        chat_history=messages[:-1],
+                        model_name=selected_model,
+                        temperature=0.35,
+                    ):
+                        full_response += token
+                except Exception as err:
+                    full_response = f"Hey Dr. Kallu, I had a small hiccup: {err}"
+                messages.append({"role": "assistant", "content": full_response, "sources": retrieved_docs})
+                save_session(st.session_state.current_session_id, current_session.get("title", "Talking Consultation"), messages)
+                st.session_state.last_spoken_reply = full_response
 
     reply_to_speak = st.session_state.pop(
         "last_spoken_reply",
-        "Hello Dr. Kallu! I am Meddie, your white-coat study buddy. How are you feeling today, and what would you like to revise?",
+        "Hello Dr. Kallu! I am Meddie, your white-coat study buddy. Tap the mic and ask me anything!",
     )
 
     st.markdown("""
@@ -460,76 +470,11 @@ elif st.session_state.get("talking_mode"):
     components.html(
         f"""
         <div id="voice-status" style="text-align:center; color:#A78BFA; font-family:sans-serif; font-size:14px;">
-            🔊 Meddie is speaking...
+            🔊 Meddie is ready to speak...
         </div>
         <script>
-            const statusEl = document.getElementById('voice-status');
-            let silenceTimer = null;
-            let finalTranscript = '';
-
-            function submitVoice(text) {{
-                if (!text.trim()) return;
-                statusEl.innerText = "🧠 Analyzing: " + text;
-                const url = new URL(window.parent.location.href);
-                url.searchParams.set('voice_q', text.trim());
-                window.parent.location.href = url.toString();
-            }}
-
-            function startListening() {{
-                const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-                if (!SpeechRecognition) {{
-                    statusEl.innerText = "🎤 Voice recognition works best in Chrome/Edge. Allow mic access when prompted.";
-                    return;
-                }}
-                const recognition = new SpeechRecognition();
-                recognition.lang = 'en-IN';
-                recognition.continuous = true;
-                recognition.interimResults = true;
-                finalTranscript = '';
-                statusEl.innerText = "🎙️ Listening to you, Dr. Kallu... Speak now!";
-
-                recognition.onresult = (event) => {{
-                    let interim = '';
-                    for (let i = event.resultIndex; i < event.results.length; i++) {{
-                        if (event.results[i].isFinal) {{
-                            finalTranscript += event.results[i][0].transcript + ' ';
-                        }} else {{
-                            interim += event.results[i][0].transcript;
-                        }}
-                    }}
-                    const combined = (finalTranscript + interim).trim();
-                    if (combined) {{
-                        statusEl.innerText = "🎙️ Hearing: " + combined;
-                        clearTimeout(silenceTimer);
-                        silenceTimer = setTimeout(() => {{
-                            recognition.stop();
-                            submitVoice(combined);
-                        }}, 2200);
-                    }}
-                }};
-
-                recognition.onerror = (e) => {{
-                    if (e.error === 'not-allowed') {{
-                        statusEl.innerText = "🎤 Please allow microphone access in your browser.";
-                    }} else {{
-                        setTimeout(startListening, 800);
-                    }}
-                }};
-
-                recognition.onend = () => {{
-                    if (!finalTranscript.trim()) {{
-                        setTimeout(startListening, 600);
-                    }}
-                }};
-
-                recognition.start();
-            }}
-
             function speakIndian(text) {{
-                if (!('speechSynthesis' in window)) {{
-                    startListening();
-                    return;
-                }}
+                if (!('speechSynthesis' in window)) return;
                 window.speechSynthesis.cancel();
                 const utter = new SpeechSynthesisUtterance(text);
                 utter.lang = 'en-IN';
@@ -538,7 +483,6 @@ elif st.session_state.get("talking_mode"):
                 if (indianVoice) utter.voice = indianVoice;
                 utter.rate = 1.0;
                 utter.pitch = 1.05;
-                utter.onend = () => {{ startListening(); }};
                 window.speechSynthesis.speak(utter);
             }}
 
@@ -548,12 +492,10 @@ elif st.session_state.get("talking_mode"):
                 }} else {{
                     speakIndian({safe_speech});
                 }}
-            }} else {{
-                startListening();
             }}
         </script>
         """,
-        height=45,
+        height=35,
     )
 
 # ================= CHAT VIEW =================
