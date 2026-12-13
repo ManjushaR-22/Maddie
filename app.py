@@ -363,16 +363,22 @@ with st.sidebar:
     col_nav1, col_nav2 = st.columns(2)
     with col_nav1:
         if st.button("🏠 Home", use_container_width=True):
+            st.session_state.talking_mode = False
+            st.session_state.pop("pending_speech", None)
             st.session_state.view_mode = "home"
             st.rerun()
     with col_nav2:
         if st.button("💬 Chat", use_container_width=True, type="primary"):
+            st.session_state.talking_mode = False
+            st.session_state.pop("pending_speech", None)
             st.session_state.view_mode = "chat"
             st.rerun()
 
     if st.button("➕ **New Consultation**", use_container_width=True):
         new_id, _ = create_new_session()
         st.session_state.current_session_id = new_id
+        st.session_state.talking_mode = False
+        st.session_state.pop("pending_speech", None)
         st.session_state.view_mode = "chat"
         st.rerun()
 
@@ -402,6 +408,8 @@ with st.sidebar:
         with col_sess:
             if st.button(button_label, key=f"sess_{sess_id}", use_container_width=True):
                 st.session_state.current_session_id = sess_id
+                st.session_state.talking_mode = False
+                st.session_state.pop("pending_speech", None)
                 st.session_state.view_mode = "chat"
                 st.rerun()
         with col_del:
@@ -564,9 +572,7 @@ elif st.session_state.get("talking_mode"):
                 margin: 0 0 10px 0;
             }}
             audio {{
-                height: 34px;
-                max-width: 280px;
-                opacity: 0.85;
+                display: none;
             }}
         </style>
         <div class="meddie-stage">
@@ -576,7 +582,7 @@ elif st.session_state.get("talking_mode"):
             </div>
             <div class="meddie-title">🥼 Meddie • {expression.title()}</div>
             <div id="voice-status" class="meddie-sub">{safe_sub}</div>
-            {f'<audio id="meddie-audio" controls autoplay src="data:audio/mp3;base64,{audio_b64}"></audio>' if audio_b64 else ''}
+            {f'<audio id="meddie-audio" autoplay src="data:audio/mp3;base64,{audio_b64}"></audio>' if audio_b64 else ''}
         </div>
         <script>
             const sprite = document.getElementById('meddie-sprite');
@@ -595,6 +601,26 @@ elif st.session_state.get("talking_mode"):
                 }}
             }}
 
+            function stopAllVoice() {{
+                try {{
+                    if (audioEl) {{
+                        audioEl.pause();
+                        audioEl.currentTime = 0;
+                    }}
+                    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+                }} catch (e) {{}}
+                setTalking(false);
+            }}
+
+            // Stop Meddie immediately whenever Dr. Kallu taps the mic or any navigation button
+            try {{
+                window.parent.document.addEventListener('click', (ev) => {{
+                    if (ev.target && ev.target.closest('[data-testid="stAudioInput"], button')) {{
+                        stopAllVoice();
+                    }}
+                }}, true);
+            }} catch (e) {{}}
+
             if (hasNeuralAudio && audioEl) {{
                 audioEl.onplay = () => {{
                     setTalking(true);
@@ -605,7 +631,7 @@ elif st.session_state.get("talking_mode"):
                     statusEl.innerText = "🎙️ Ready! Tap the mic below to reply, Dr. Kallu.";
                 }};
                 audioEl.play().catch(() => {{
-                    statusEl.innerText = "🔊 Tap Play above to hear Meddie!";
+                    statusEl.innerText = "🔊 Tap Play or tap mic to talk!";
                 }});
             }} else if ({safe_fallback}.length > 0 && 'speechSynthesis' in window) {{
                 function speakFallback(text) {{
@@ -637,51 +663,57 @@ elif st.session_state.get("talking_mode"):
         </script>
         """
         with stage_placeholder:
-            components.html(stage_html, height=345)
+            components.html(stage_html, height=310)
 
     is_female = voice_gender.startswith("Female")
+    st.session_state.setdefault("mic_counter", 0)
+    st.session_state.setdefault("voice_history", [])
 
-    # Native mic input
-    audio_val = st.audio_input("🎙️ Tap mic to speak to Meddie, Dr. Kallu")
+    # Native mic input with dynamic key so old recordings are cleared and never stored
+    audio_val = st.audio_input("🎙️ Tap mic to speak to Meddie, Dr. Kallu", key=f"mic_{st.session_state.mic_counter}")
     if audio_val is not None:
         audio_bytes = audio_val.getvalue()
-        audio_hash = hash(audio_bytes)
-        if st.session_state.get("last_audio_hash") != audio_hash:
-            st.session_state.last_audio_hash = audio_hash
-            render_meddie_stage("focused", "🎧 Listening carefully to your voice, Dr. Kallu...")
+        render_meddie_stage("focused", "🎧 Listening carefully to your voice, Dr. Kallu...")
+        try:
+            spoken_text = engine.transcribe_audio(audio_bytes)
+        except Exception as err:
+            spoken_text = None
+            render_meddie_stage("sad", "Oops, I couldn't hear that clearly.")
+            st.error(f"Voice error: {err}")
+
+        if spoken_text:
+            render_meddie_stage("curious", f"🤔 Thinking about: “{spoken_text}”")
+            vhist = st.session_state.voice_history
+            vhist.append({"role": "user", "content": spoken_text})
+            retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
+            raw_response = ""
             try:
-                spoken_text = engine.transcribe_audio(audio_bytes)
+                for token in engine.generate_answer_stream(
+                    query=spoken_text,
+                    context_docs=retrieved_docs,
+                    chat_history=vhist[:-1],
+                    model_name=selected_model,
+                    temperature=0.45,
+                    voice_mode=True,
+                ):
+                    raw_response += token
             except Exception as err:
-                spoken_text = None
-                render_meddie_stage("sad", "Oops, I couldn't hear that clearly.")
-                st.error(f"Voice error: {err}")
+                raw_response = f"[EMOTION:sad] Hey Dr. Kallu, I had a small hiccup: {err}"
 
-            if spoken_text:
-                render_meddie_stage("curious", f"🤔 Thinking about: “{spoken_text}”")
-                messages = current_session.get("messages", [])
-                messages.append({"role": "user", "content": spoken_text})
-                retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
-                raw_response = ""
-                try:
-                    for token in engine.generate_answer_stream(
-                        query=spoken_text,
-                        context_docs=retrieved_docs,
-                        chat_history=messages[:-1],
-                        model_name=selected_model,
-                        temperature=0.45,
-                        voice_mode=True,
-                    ):
-                        raw_response += token
-                except Exception as err:
-                    raw_response = f"[EMOTION:sad] Hey Dr. Kallu, I had a small hiccup: {err}"
+            reply_expr, clean_reply = extract_emotion_and_text(raw_response, spoken_text)
+            st.session_state.meddie_expression = reply_expr
+            vhist.append({"role": "assistant", "content": clean_reply})
+            st.session_state.pending_speech = clean_reply
+            st.session_state.mic_counter += 1
+            st.rerun()
 
-                reply_expr, clean_reply = extract_emotion_and_text(raw_response, spoken_text)
-                st.session_state.meddie_expression = reply_expr
-                messages.append({"role": "assistant", "content": clean_reply, "sources": retrieved_docs})
-                save_session(st.session_state.current_session_id, current_session.get("title", "Talking Consultation"), messages)
-                st.session_state.last_spoken_reply = clean_reply
+    col_stop1, col_stop2, col_stop3 = st.columns([1, 1, 1])
+    with col_stop2:
+        if st.button("🔇 Stop Speaking", use_container_width=True):
+            st.session_state.pop("pending_speech", None)
+            st.rerun()
 
-    raw_reply = st.session_state.pop("last_spoken_reply", None)
+    raw_reply = st.session_state.pop("pending_speech", None)
     if raw_reply is None and not st.session_state.get("greeted_once"):
         st.session_state.greeted_once = True
         raw_reply = "Hello Dr. Kallu! I am Meddie, your white coat study buddy. Tap the mic and talk to me anytime!"
