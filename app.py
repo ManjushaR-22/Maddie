@@ -1,6 +1,8 @@
 import streamlit as st
 import sys
 import html
+import re
+import base64
 from pathlib import Path
 
 # Ensure root directory is in sys.path
@@ -228,11 +230,54 @@ MOTIVATIONAL_QUOTES = [
 
 
 @st.cache_resource(show_spinner=False)
-def get_engine(_version: int = 2) -> RagEngine:
+def get_engine(_version: int = 3) -> RagEngine:
     return RagEngine()
 
 
-engine = get_engine(2)
+def clean_for_speech(text: str) -> str:
+    """Strip markdown, symbols, URLs, and emojis so speech sounds natural and human."""
+    text = re.sub(r"https?://\S+", "", text)
+    text = re.sub(r"```[\s\S]*?```", "", text)
+    text = re.sub(r"[*_`~#>|•●▪◦]+", " ", text)
+    text = re.sub(r"(^|\s)[-—–]+(\s|$)", " ", text)
+    # Remove emojis and pictographs
+    text = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", text)
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    return text
+
+
+def detect_meddie_expression(user_text: str, reply_text: str = "") -> str:
+    """Pick Meddie's facial expression based on Dr. Kallu's tone and conversation."""
+    u = (user_text or "").lower()
+    if any(w in u for w in ["stupid", "idiot", "useless", "bad bot", "shut up", "hate you", "worst", "annoying", "scold"]):
+        return "sad"
+    if any(w in u for w in ["wrong", "incorrect", "actually", "no meddie", "check again", "you missed", "correct it", "not right"]):
+        return "curious"
+    if any(w in u for w in ["omg", "really?!", "shocking", "unbelievable", "seriously?!"]):
+        return "surprised"
+    if any(w in u for w in ["thank", "thanks", "thank you", "appreciate", "you helped", "good job", "great job"]):
+        return "happy"
+    if any(w in u for w in ["love you", "sweet", "bestie", "miss you", "care", "proud"]):
+        return "loving"
+    if any(w in u for w in ["yay", "passed", "aced", "wow", "amazing", "awesome"]):
+        return "excited"
+    if any(w in u for w in ["why", "how", "explain", "difference", "what is"]):
+        return "confident"
+    return "happy"
+
+
+@st.cache_data(show_spinner=False)
+def get_sprite_b64(expression: str) -> str:
+    """Load transparent PNG sprite for the given expression as base64."""
+    expr_path = root_dir / "assets" / "expressions" / f"{expression}.png"
+    if not expr_path.exists():
+        expr_path = root_dir / "assets" / "expressions" / "happy.png"
+    if expr_path.exists():
+        return base64.b64encode(expr_path.read_bytes()).decode("utf-8")
+    return ""
+
+
+engine = get_engine(3)
 provider = engine.get_active_provider()
 
 # Initialize session management
@@ -279,6 +324,11 @@ with st.sidebar:
 
     st.markdown("---")
     st.session_state.whitecoat_fx = st.toggle("🥼 White Coat FX", value=st.session_state.whitecoat_fx)
+    voice_gender = st.selectbox(
+        "🎙️ Meddie Voice",
+        ["Female (Warm & Caring)", "Male (Calm & Gentle)"],
+        index=0,
+    )
 
     if provider == "huggingface":
         selected_model = st.selectbox("🤗 Hugging Face Model", HF_MODELS, index=0)
@@ -376,26 +426,100 @@ if st.session_state.view_mode == "home":
             st.session_state.view_mode = "chat"
             st.rerun()
 
-# ================= TALKING ROBO MODE (PURE VOICE, NO CHAT) =================
+# ================= TALKING ROBO MODE (PURE VOICE, EXPRESSIVE SPRITES) =================
 elif st.session_state.get("talking_mode"):
     import json as _json
     import streamlit.components.v1 as components
 
-    # Native mic input (works reliably on Streamlit Cloud with mic permissions)
+    expr_placeholder = st.empty()
+
+    def render_meddie_stage(expression: str, subtitle: str, talking: bool = False):
+        b64 = get_sprite_b64(expression)
+        anim_class = "meddie-talking" if talking else "meddie-floating"
+        ring_html = '<div class="voice-ring"></div>' if talking else ""
+        expr_placeholder.markdown(f"""
+        <style>
+            @keyframes floatIdle {{
+                0%, 100% {{ transform: translateY(0px); }}
+                50% {{ transform: translateY(-10px); }}
+            }}
+            @keyframes talkBounce {{
+                0%, 100% {{ transform: translateY(0px) scale(1); }}
+                25% {{ transform: translateY(-6px) scale(1.03); }}
+                50% {{ transform: translateY(0px) scale(0.99); }}
+                75% {{ transform: translateY(-4px) scale(1.02); }}
+            }}
+            @keyframes pulseRing {{
+                0% {{ transform: scale(0.92); opacity: 0.75; }}
+                70% {{ transform: scale(1.18); opacity: 0; }}
+                100% {{ transform: scale(1.18); opacity: 0; }}
+            }}
+            .meddie-stage {{
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+                padding: 20px 16px 10px 16px;
+                text-align: center;
+            }}
+            .meddie-avatar-wrap {{
+                position: relative;
+                width: 210px;
+                height: 210px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+            }}
+            .voice-ring {{
+                position: absolute;
+                width: 195px;
+                height: 195px;
+                border-radius: 50%;
+                border: 3px solid rgba(168, 85, 247, 0.75);
+                box-shadow: 0 0 28px rgba(168, 85, 247, 0.6);
+                animation: pulseRing 1.4s infinite ease-out;
+            }}
+            .meddie-floating {{
+                width: 190px;
+                animation: floatIdle 3s ease-in-out infinite;
+                filter: drop-shadow(0 12px 24px rgba(124, 58, 237, 0.45));
+            }}
+            .meddie-talking {{
+                width: 195px;
+                animation: talkBounce 0.65s ease-in-out infinite;
+                filter: drop-shadow(0 12px 30px rgba(168, 85, 247, 0.75));
+            }}
+        </style>
+        <div class="meddie-stage">
+            <div class="meddie-avatar-wrap">
+                {ring_html}
+                <img src="data:image/png;base64,{b64}" class="{anim_class}" alt="Meddie {expression}"/>
+            </div>
+            <h3 style="color:#FFFFFF; margin:8px 0 4px 0;">🥼 Meddie • {expression.title()}</h3>
+            <p style="color:#C4B5FD; font-size:0.95rem; margin:0;">{subtitle}</p>
+        </div>
+        """, unsafe_allow_html=True)
+
+    current_expr = st.session_state.get("meddie_expression", "happy")
+    render_meddie_stage(current_expr, "Tap the mic below and talk to me, Dr. Kallu!", talking=False)
+
+    # Native mic input (focused listening -> curious thinking -> expressive reply)
     audio_val = st.audio_input("🎙️ Tap mic to speak to Meddie, Dr. Kallu")
     if audio_val is not None:
         audio_bytes = audio_val.getvalue()
         audio_hash = hash(audio_bytes)
         if st.session_state.get("last_audio_hash") != audio_hash:
             st.session_state.last_audio_hash = audio_hash
-            with st.spinner("🎧 Listening & analyzing your MBBS textbooks..."):
-                try:
-                    spoken_text = engine.transcribe_audio(audio_bytes)
-                except Exception as err:
-                    spoken_text = None
-                    st.error(f"Voice error: {err}")
+            render_meddie_stage("focused", "🎧 Listening carefully to your voice, Dr. Kallu...", talking=False)
+            try:
+                spoken_text = engine.transcribe_audio(audio_bytes)
+            except Exception as err:
+                spoken_text = None
+                render_meddie_stage("sad", "Oops, I couldn't hear that clearly.", talking=False)
+                st.error(f"Voice error: {err}")
 
             if spoken_text:
+                render_meddie_stage("curious", f"🤔 Thinking about: “{html.escape(spoken_text)}”", talking=False)
                 messages = current_session.get("messages", [])
                 messages.append({"role": "user", "content": spoken_text})
                 retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
@@ -406,91 +530,72 @@ elif st.session_state.get("talking_mode"):
                         context_docs=retrieved_docs,
                         chat_history=messages[:-1],
                         model_name=selected_model,
-                        temperature=0.35,
+                        temperature=0.4,
+                        voice_mode=True,
                     ):
                         full_response += token
                 except Exception as err:
                     full_response = f"Hey Dr. Kallu, I had a small hiccup: {err}"
+
+                reply_expr = detect_meddie_expression(spoken_text, full_response)
+                st.session_state.meddie_expression = reply_expr
                 messages.append({"role": "assistant", "content": full_response, "sources": retrieved_docs})
                 save_session(st.session_state.current_session_id, current_session.get("title", "Talking Consultation"), messages)
                 st.session_state.last_spoken_reply = full_response
+                render_meddie_stage(reply_expr, "🔊 Speaking to Dr. Kallu...", talking=True)
 
-    reply_to_speak = st.session_state.pop(
+    raw_reply = st.session_state.pop(
         "last_spoken_reply",
-        "Hello Dr. Kallu! I am Meddie, your white-coat study buddy. Tap the mic and ask me anything!",
+        "Hello Dr. Kallu! I am Meddie, your white coat study buddy. Tap the mic and ask me anything!",
     )
+    speech_text = clean_for_speech(raw_reply)
+    is_female = voice_gender.startswith("Female")
+    safe_speech = _json.dumps(speech_text[:1400])
+    is_female_js = "true" if is_female else "false"
 
-    st.markdown("""
-    <style>
-        @keyframes floatRobo {
-            0%, 100% { transform: translateY(0px); }
-            50% { transform: translateY(-14px); }
-        }
-        .pure-robo-center {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 36px 20px;
-            text-align: center;
-        }
-        .pure-robo-float {
-            animation: floatRobo 3s ease-in-out infinite;
-            filter: drop-shadow(0 0 28px rgba(168, 85, 247, 0.55));
-        }
-    </style>
-    <div class="pure-robo-center">
-        <div class="pure-robo-float">
-            <svg viewBox="0 0 120 120" width="170" height="170" xmlns="http://www.w3.org/2000/svg">
-                <defs>
-                    <linearGradient id="coatGrad2" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stop-color="#FFFFFF"/>
-                        <stop offset="100%" stop-color="#E2E8F0"/>
-                    </linearGradient>
-                </defs>
-                <rect x="26" y="14" width="68" height="46" rx="18" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
-                <rect x="33" y="22" width="54" height="30" rx="10" fill="#0F172A"/>
-                <path d="M44 36 Q48 30 52 36" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-                <path d="M68 36 Q72 30 76 36" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-                <path d="M55 43 Q60 48 65 43" stroke="#38BDF8" stroke-width="3" fill="none" stroke-linecap="round"/>
-                <rect x="19" y="30" width="7" height="14" rx="3.5" fill="#CBD5E1"/>
-                <rect x="94" y="30" width="7" height="14" rx="3.5" fill="#CBD5E1"/>
-                <path d="M32 64 C32 58 88 58 88 64 L94 104 C94 110 26 110 26 104 Z" fill="url(#coatGrad2)" stroke="#CBD5E1" stroke-width="2"/>
-                <path d="M48 62 L60 82 L72 62" fill="none" stroke="#94A3B8" stroke-width="2"/>
-                <path d="M43 62 C40 78 46 88 60 88 C74 88 80 78 77 62" fill="none" stroke="#7C3AED" stroke-width="3.5" stroke-linecap="round"/>
-                <circle cx="60" cy="92" r="5" fill="#38BDF8" stroke="#7C3AED" stroke-width="2"/>
-            </svg>
-        </div>
-        <h3 style="color:#FFFFFF; margin-top:14px;">🥼 Meddie White-Coat Robo</h3>
-        <p style="color:#C4B5FD; font-size:0.95rem;">Speaking &amp; Listening to Dr. Kallu...</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    safe_speech = _json.dumps(reply_to_speak[:1200])
     components.html(
         f"""
         <div id="voice-status" style="text-align:center; color:#A78BFA; font-family:sans-serif; font-size:14px;">
-            🔊 Meddie is ready to speak...
+            🔊 Meddie is speaking...
         </div>
         <script>
-            function speakIndian(text) {{
+            const statusEl = document.getElementById('voice-status');
+            function speakMeddie(text) {{
                 if (!('speechSynthesis' in window)) return;
                 window.speechSynthesis.cancel();
                 const utter = new SpeechSynthesisUtterance(text);
                 utter.lang = 'en-IN';
                 const voices = window.speechSynthesis.getVoices();
-                const indianVoice = voices.find(v => v.lang === 'en-IN' || v.lang.startsWith('en_IN') || v.name.toLowerCase().includes('india'));
-                if (indianVoice) utter.voice = indianVoice;
-                utter.rate = 1.0;
-                utter.pitch = 1.05;
+                const wantFemale = {is_female_js};
+
+                const indianVoices = voices.filter(v =>
+                    v.lang === 'en-IN' || v.lang.startsWith('en_IN') || v.name.toLowerCase().includes('india')
+                );
+                const pool = indianVoices.length > 0 ? indianVoices : voices.filter(v => v.lang.startsWith('en'));
+
+                let chosen = null;
+                if (wantFemale) {{
+                    chosen = pool.find(v => /female|heera|neerja|veena|samantha|zira|karen|google/i.test(v.name));
+                    utter.pitch = 1.12;
+                    utter.rate = 0.98;
+                }} else {{
+                    chosen = pool.find(v => /male|ravi|prabhat|daniel|david|alex|hemant/i.test(v.name) && !/female/i.test(v.name));
+                    utter.pitch = 0.88;
+                    utter.rate = 0.93;
+                }}
+                if (!chosen && pool.length > 0) chosen = pool[0];
+                if (chosen) utter.voice = chosen;
+
+                utter.onstart = () => {{ statusEl.innerText = "🔊 Meddie is speaking..."; }};
+                utter.onend = () => {{ statusEl.innerText = "🎙️ Ready! Tap the mic whenever you want to reply, Dr. Kallu."; }};
                 window.speechSynthesis.speak(utter);
             }}
 
             if ('speechSynthesis' in window) {{
                 if (window.speechSynthesis.getVoices().length === 0) {{
-                    window.speechSynthesis.onvoiceschanged = () => speakIndian({safe_speech});
+                    window.speechSynthesis.onvoiceschanged = () => speakMeddie({safe_speech});
                 }} else {{
-                    speakIndian({safe_speech});
+                    speakMeddie({safe_speech});
                 }}
             }}
         </script>

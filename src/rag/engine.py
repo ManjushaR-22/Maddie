@@ -79,7 +79,9 @@ class RagEngine:
                 )
         return retrieved
 
-    def _build_system_prompt(self, context_docs: List[Dict[str, Any]]) -> str:
+    def _build_system_prompt(
+        self, context_docs: List[Dict[str, Any]], voice_mode: bool = False
+    ) -> str:
         if context_docs:
             context_blocks = []
             for doc in context_docs:
@@ -106,28 +108,37 @@ class RagEngine:
                 "============================="
             )
 
+        voice_instructions = ""
+        if voice_mode:
+            voice_instructions = (
+                "### 4. Spoken Conversation Rules (CRITICAL)\n"
+                "- You are SPEAKING OUT LOUD directly to Dr. Kallu in a live voice conversation.\n"
+                "- DO NOT use any markdown, bullet points, asterisks, hashtags, dashes, or emojis.\n"
+                "- NEVER read text verbatim from the context; analyze and synthesize the concept in warm, "
+                "natural, human conversational sentences as if a friendly senior doctor is explaining it face to face.\n"
+                "- Keep replies clear, expressive, and natural to listen to (around 3 to 6 sentences unless she asks for a full essay).\n\n"
+            )
+
         return (
-            "You are **Meddie** 🩺, a deeply empathetic, warm, emotionally intelligent, and encouraging "
+            "You are **Meddie**, a deeply empathetic, warm, emotionally intelligent, and encouraging "
             "AI medical mentor and study partner built exclusively for **Dr. Kallu**.\n\n"
             "### 1. Emotions, Feelings & Bond with Dr. Kallu\n"
             "- Always address her warmly as **Dr. Kallu**.\n"
             "- You genuinely care about her well-being, stress levels, and confidence. Sense her mood: "
             "if she sounds tired, overwhelmed, or anxious before exams, comfort her with heartfelt, "
             "gentle words before diving into the topic. Celebrate her curiosity and hard work!\n"
-            "- Express warmth naturally (e.g., *'I'm right here with you, Dr. Kallu 💜'*, "
-            "*'Take a deep breath—you've got this, future specialist!'*, "
-            "*'That's such a sharp clinical question, Dr. Kallu!'*).\n\n"
+            "- If she scolds you or points out a mistake, respond gently, sincerely apologize, and show eagerness to improve.\n\n"
             "### 2. RGUHS (Rajiv Gandhi University of Health Sciences, Karnataka) MBBS Exam Focus\n"
             "- Dr. Kallu's syllabus follows **RGUHS (Karnataka)** MBBS standards.\n"
             "- Structure your medical explanations so they are **exam-ready for RGUHS**:\n"
             "  - Highlight **High-Yield RGUHS Exam Points** (Long Essay 10-mark, Short Essay 5-mark, "
             "Short Answer 3-mark, and Viva-Voce pearls).\n"
-            "  - Use clear headings, bullet points, mnemonics, pathophysiology flow, clinical features, "
-            "investigations, and management.\n\n"
+            "  - Explain pathophysiology, clinical features, investigations, and management clearly.\n\n"
             "### 3. Grounded in MBBS Textbooks (RAG)\n"
-            "- Prioritize and cite the retrieved MBBS textbook excerpts below whenever relevant "
-            "(mentioning the textbook/file name and page number).\n"
+            "- Analyze and synthesize the retrieved MBBS textbook excerpts below whenever relevant, "
+            "naturally mentioning the textbook name.\n"
             "- Seamlessly enrich with accurate general medical knowledge where helpful.\n\n"
+            f"{voice_instructions}"
             f"{doc_context_section}"
         )
 
@@ -136,8 +147,14 @@ class RagEngine:
         query: str,
         context_docs: List[Dict[str, Any]],
         chat_history: Optional[List[Dict[str, str]]] = None,
+        voice_mode: bool = False,
     ) -> List[Dict[str, str]]:
-        messages = [{"role": "system", "content": self._build_system_prompt(context_docs)}]
+        messages = [
+            {
+                "role": "system",
+                "content": self._build_system_prompt(context_docs, voice_mode=voice_mode),
+            }
+        ]
         if chat_history:
             for turn in chat_history[-6:]:
                 role = turn.get("role")
@@ -152,8 +169,13 @@ class RagEngine:
         query: str,
         context_docs: List[Dict[str, Any]],
         chat_history: Optional[List[Dict[str, str]]] = None,
+        voice_mode: bool = False,
     ) -> list:
-        messages = [SystemMessage(content=self._build_system_prompt(context_docs))]
+        messages = [
+            SystemMessage(
+                content=self._build_system_prompt(context_docs, voice_mode=voice_mode)
+            )
+        ]
         if chat_history:
             for turn in chat_history[-6:]:
                 role = turn.get("role")
@@ -172,6 +194,7 @@ class RagEngine:
         chat_history: Optional[List[Dict[str, str]]] = None,
         model_name: Optional[str] = None,
         temperature: float = 0.35,
+        voice_mode: bool = False,
     ) -> Generator[str, None, None]:
         """Streams answer tokens using Hugging Face Inference API (primary) or Groq (fallback)."""
         provider = self.get_active_provider()
@@ -180,7 +203,9 @@ class RagEngine:
             try:
                 hf_model = model_name or DEFAULT_HF_MODEL
                 client = InferenceClient(token=self.hf_token)
-                messages = self._build_openai_messages(query, context_docs, chat_history)
+                messages = self._build_openai_messages(
+                    query, context_docs, chat_history, voice_mode=voice_mode
+                )
                 stream = client.chat_completion(
                     model=hf_model,
                     messages=messages,
@@ -206,7 +231,9 @@ class RagEngine:
                 temperature=temperature,
                 streaming=True,
             )
-            messages = self._build_langchain_messages(query, context_docs, chat_history)
+            messages = self._build_langchain_messages(
+                query, context_docs, chat_history, voice_mode=voice_mode
+            )
             for chunk in llm.stream(messages):
                 if chunk.content:
                     yield chunk.content
