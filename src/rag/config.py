@@ -16,7 +16,7 @@ DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 # Hugging Face & Groq Models
 DEFAULT_HF_MODEL = "Qwen/Qwen2.5-72B-Instruct"
-DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
 DEFAULT_LLM_MODEL = DEFAULT_HF_MODEL
 
 HF_MODELS = [
