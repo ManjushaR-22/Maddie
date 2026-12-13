@@ -199,18 +199,31 @@ class RagEngine:
                     raise hf_err
 
         if provider == "groq":
-            groq_model = model_name if model_name and "/" not in model_name else DEFAULT_GROQ_MODEL
-            llm = ChatGroq(
-                model=groq_model,
-                groq_api_key=self.groq_api_key,
-                temperature=temperature,
-                streaming=True,
-            )
+            candidates = []
+            if model_name and "/" not in model_name:
+                candidates.append(model_name)
+            for m in ["openai/gpt-oss-20b", "llama-3.1-8b-instant", "gemma2-9b-it", "qwen/qwen3-32b"]:
+                if m not in candidates:
+                    candidates.append(m)
+
             messages = self._build_langchain_messages(query, context_docs, chat_history)
-            for chunk in llm.stream(messages):
-                if chunk.content:
-                    yield chunk.content
-            return
+            last_err = None
+            for groq_model in candidates:
+                try:
+                    llm = ChatGroq(
+                        model=groq_model,
+                        groq_api_key=self.groq_api_key,
+                        temperature=temperature,
+                        streaming=True,
+                    )
+                    for chunk in llm.stream(messages):
+                        if chunk.content:
+                            yield chunk.content
+                    return
+                except Exception as e:
+                    last_err = e
+                    continue
+            raise last_err
 
         raise ValueError(
             "No AI model token configured. Please add HF_TOKEN (Hugging Face) or GROQ_API_KEY in .env or Streamlit Secrets."
