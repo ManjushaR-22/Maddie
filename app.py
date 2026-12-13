@@ -410,10 +410,36 @@ else:
             }
         </style>
         <div class="robo-stage">
-            <div class="robo-avatar">🤖</div>
+            <div class="robo-avatar" style="background:transparent; box-shadow:none; width:82px; height:82px;">
+                <svg viewBox="0 0 120 120" width="82" height="82" xmlns="http://www.w3.org/2000/svg">
+                    <defs>
+                        <linearGradient id="coatGrad" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stop-color="#FFFFFF"/>
+                            <stop offset="100%" stop-color="#E2E8F0"/>
+                        </linearGradient>
+                    </defs>
+                    <!-- Head -->
+                    <rect x="26" y="14" width="68" height="46" rx="18" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+                    <rect x="33" y="22" width="54" height="30" rx="10" fill="#0F172A"/>
+                    <!-- Cute glowing cyan eyes & smile -->
+                    <path d="M44 36 Q48 30 52 36" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+                    <path d="M68 36 Q72 30 76 36" stroke="#38BDF8" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+                    <path d="M55 43 Q60 48 65 43" stroke="#38BDF8" stroke-width="3" fill="none" stroke-linecap="round"/>
+                    <!-- Ears -->
+                    <rect x="19" y="30" width="7" height="14" rx="3.5" fill="#CBD5E1"/>
+                    <rect x="94" y="30" width="7" height="14" rx="3.5" fill="#CBD5E1"/>
+                    <!-- White Coat Body -->
+                    <path d="M32 64 C32 58 88 58 88 64 L94 104 C94 110 26 110 26 104 Z" fill="url(#coatGrad)" stroke="#CBD5E1" stroke-width="2"/>
+                    <!-- Coat Lapels -->
+                    <path d="M48 62 L60 82 L72 62" fill="none" stroke="#94A3B8" stroke-width="2"/>
+                    <!-- Stethoscope -->
+                    <path d="M43 62 C40 78 46 88 60 88 C74 88 80 78 77 62" fill="none" stroke="#7C3AED" stroke-width="3.5" stroke-linecap="round"/>
+                    <circle cx="60" cy="92" r="5" fill="#38BDF8" stroke="#7C3AED" stroke-width="2"/>
+                </svg>
+            </div>
             <div>
-                <div style="font-weight:700; color:#FFFFFF; font-size:1.02rem;">🥼 Meddie White-Coat Robo • Voice Active</div>
-                <div style="color:#C4B5FD; font-size:0.86rem;">Ask anything below — I'll speak my answer out loud for you, Dr. Kallu!</div>
+                <div style="font-weight:700; color:#FFFFFF; font-size:1.05rem;">🥼 Meddie White-Coat Robo • Hearing & Speaking</div>
+                <div style="color:#C4B5FD; font-size:0.86rem;">Tap the mic below to talk to me, Dr. Kallu — I'll listen, analyze your MBBS textbooks, and speak back!</div>
             </div>
         </div>
         """, unsafe_allow_html=True)
@@ -452,9 +478,24 @@ else:
                             """, unsafe_allow_html=True)
 
     prefill = st.session_state.pop("prefill_prompt", None)
-    prompt = st.chat_input("Ask Meddie about MBBS topics, RGUHS questions, or how you're feeling...")
-    if not prompt and prefill:
-        prompt = prefill
+    prompt = None
+
+    if st.session_state.get("talking_mode"):
+        audio_val = st.audio_input("🎙️ Tap to speak to Meddie, Dr. Kallu...")
+        if audio_val is not None:
+            audio_bytes = audio_val.getvalue()
+            audio_hash = hash(audio_bytes)
+            if st.session_state.get("last_audio_hash") != audio_hash:
+                st.session_state.last_audio_hash = audio_hash
+                with st.spinner("🎧 Meddie is listening & understanding your voice..."):
+                    try:
+                        prompt = engine.transcribe_audio(audio_bytes)
+                    except Exception as e:
+                        st.error(f"Voice error: {e}")
+
+    typed_prompt = st.chat_input("Ask Meddie about MBBS topics, RGUHS questions, or how you're feeling...")
+    if not prompt:
+        prompt = typed_prompt or prefill
 
     if prompt:
         messages.append({"role": "user", "content": prompt})

@@ -215,3 +215,26 @@ class RagEngine:
         raise ValueError(
             "No AI model token configured. Please add HF_TOKEN (Hugging Face) or GROQ_API_KEY in .env or Streamlit Secrets."
         )
+
+    def transcribe_audio(self, audio_bytes: bytes) -> str:
+        """Transcribes Dr. Kallu's voice using Groq Whisper (primary) or Hugging Face Whisper."""
+        if self.groq_api_key:
+            from groq import Groq
+            client = Groq(api_key=self.groq_api_key)
+            transcription = client.audio.transcriptions.create(
+                file=("voice.wav", audio_bytes),
+                model="whisper-large-v3",
+            )
+            return transcription.text.strip()
+
+        if self.hf_token:
+            client = InferenceClient(token=self.hf_token)
+            res = client.automatic_speech_recognition(
+                audio=audio_bytes,
+                model="openai/whisper-large-v3",
+            )
+            if isinstance(res, dict):
+                return res.get("text", "").strip()
+            return str(res).strip()
+
+        raise ValueError("No API key configured for voice transcription.")
