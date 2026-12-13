@@ -140,6 +140,7 @@ st.markdown("""
         background: linear-gradient(135deg, #5B21B6 0%, #7C3AED 100%);
         border-radius: 20px;
         padding: 20px;
+        margin-bottom: 10px;
         color: white;
         border: 1px solid rgba(255,255,255,0.18);
         box-shadow: 0 8px 24px rgba(124, 58, 237, 0.35);
@@ -148,6 +149,7 @@ st.markdown("""
         background: linear-gradient(135deg, #7C3AED 0%, #A855F7 100%);
         border-radius: 20px;
         padding: 20px;
+        margin-bottom: 10px;
         color: white;
         border: 1px solid rgba(255,255,255,0.18);
     }
