@@ -464,6 +464,17 @@ elif st.session_state.get("talking_mode"):
         </div>
         <script>
             const statusEl = document.getElementById('voice-status');
+            let silenceTimer = null;
+            let finalTranscript = '';
+
+            function submitVoice(text) {{
+                if (!text.trim()) return;
+                statusEl.innerText = "🧠 Analyzing: " + text;
+                const url = new URL(window.parent.location.href);
+                url.searchParams.set('voice_q', text.trim());
+                window.parent.location.href = url.toString();
+            }}
+
             function startListening() {{
                 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
                 if (!SpeechRecognition) {{
@@ -472,19 +483,45 @@ elif st.session_state.get("talking_mode"):
                 }}
                 const recognition = new SpeechRecognition();
                 recognition.lang = 'en-IN';
-                recognition.interimResults = false;
-                recognition.maxAlternatives = 1;
+                recognition.continuous = true;
+                recognition.interimResults = true;
+                finalTranscript = '';
                 statusEl.innerText = "🎙️ Listening to you, Dr. Kallu... Speak now!";
+
                 recognition.onresult = (event) => {{
-                    const transcript = event.results[0][0].transcript;
-                    statusEl.innerText = "🧠 Analyzing: " + transcript;
-                    const url = new URL(window.parent.location.href);
-                    url.searchParams.set('voice_q', transcript);
-                    window.parent.location.href = url.toString();
+                    let interim = '';
+                    for (let i = event.resultIndex; i < event.results.length; i++) {{
+                        if (event.results[i].isFinal) {{
+                            finalTranscript += event.results[i][0].transcript + ' ';
+                        }} else {{
+                            interim += event.results[i][0].transcript;
+                        }}
+                    }}
+                    const combined = (finalTranscript + interim).trim();
+                    if (combined) {{
+                        statusEl.innerText = "🎙️ Hearing: " + combined;
+                        clearTimeout(silenceTimer);
+                        silenceTimer = setTimeout(() => {{
+                            recognition.stop();
+                            submitVoice(combined);
+                        }}, 2200);
+                    }}
                 }};
-                recognition.onerror = () => {{
-                    statusEl.innerText = "🎙️ Tap anywhere or refresh to speak again.";
+
+                recognition.onerror = (e) => {{
+                    if (e.error === 'not-allowed') {{
+                        statusEl.innerText = "🎤 Please allow microphone access in your browser.";
+                    }} else {{
+                        setTimeout(startListening, 800);
+                    }}
                 }};
+
+                recognition.onend = () => {{
+                    if (!finalTranscript.trim()) {{
+                        setTimeout(startListening, 600);
+                    }}
+                }};
+
                 recognition.start();
             }}
 
