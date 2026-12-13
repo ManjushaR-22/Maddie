@@ -3,6 +3,8 @@ import sys
 import html
 import re
 import base64
+import asyncio
+import io
 from pathlib import Path
 
 # Ensure root directory is in sys.path
@@ -235,35 +237,82 @@ def get_engine(_version: int = 3) -> RagEngine:
 
 
 def clean_for_speech(text: str) -> str:
-    """Strip markdown, symbols, URLs, and emojis so speech sounds natural and human."""
+    """Strip emotion tags, markdown, symbols, URLs, and emojis so speech sounds natural and human."""
+    text = re.sub(r"\[EMOTION:\w+\]", "", text, flags=re.IGNORECASE)
     text = re.sub(r"https?://\S+", "", text)
     text = re.sub(r"```[\s\S]*?```", "", text)
     text = re.sub(r"[*_`~#>|•●▪◦]+", " ", text)
     text = re.sub(r"(^|\s)[-—–]+(\s|$)", " ", text)
-    # Remove emojis and pictographs
     text = re.sub(r"[\U00010000-\U0010ffff\u2600-\u27bf\ufe0f]", "", text)
     text = re.sub(r"\s{2,}", " ", text).strip()
     return text
 
 
-def detect_meddie_expression(user_text: str, reply_text: str = "") -> str:
-    """Pick Meddie's facial expression based on Dr. Kallu's tone and conversation."""
+def extract_emotion_and_text(raw_reply: str, user_text: str = "") -> tuple[str, str]:
+    """Extract [EMOTION:...] tag from LLM reply or infer from Dr. Kallu's words."""
+    valid = {"happy", "loving", "excited", "curious", "confident", "focused", "surprised", "sad"}
+    match = re.search(r"\[EMOTION:(\w+)\]", raw_reply or "", flags=re.IGNORECASE)
+    cleaned = re.sub(r"\[EMOTION:\w+\]\s*", "", raw_reply or "", flags=re.IGNORECASE).strip()
+
     u = (user_text or "").lower()
-    if any(w in u for w in ["stupid", "idiot", "useless", "bad bot", "shut up", "hate you", "worst", "annoying", "scold"]):
-        return "sad"
+    if any(w in u for w in [
+        "angry", "mad", "upset", "frustrated", "annoyed", "stressed", "tired", "sad",
+        "cry", "stupid", "idiot", "useless", "bad bot", "shut up", "hate", "worst", "scold"
+    ]):
+        return "sad", cleaned
     if any(w in u for w in ["wrong", "incorrect", "actually", "no meddie", "check again", "you missed", "correct it", "not right"]):
-        return "curious"
+        return "curious", cleaned
+
+    if match and match.group(1).lower() in valid:
+        return match.group(1).lower(), cleaned
+
     if any(w in u for w in ["omg", "really?!", "shocking", "unbelievable", "seriously?!"]):
-        return "surprised"
-    if any(w in u for w in ["thank", "thanks", "thank you", "appreciate", "you helped", "good job", "great job"]):
-        return "happy"
+        return "surprised", cleaned
     if any(w in u for w in ["love you", "sweet", "bestie", "miss you", "care", "proud"]):
-        return "loving"
+        return "loving", cleaned
     if any(w in u for w in ["yay", "passed", "aced", "wow", "amazing", "awesome"]):
-        return "excited"
+        return "excited", cleaned
+    if any(w in u for w in ["thank", "thanks", "thank you", "appreciate", "you helped", "good job", "great job"]):
+        return "happy", cleaned
     if any(w in u for w in ["why", "how", "explain", "difference", "what is"]):
-        return "confident"
-    return "happy"
+        return "confident", cleaned
+    return "happy", cleaned
+
+
+def synthesize_neural_speech(text: str, is_female: bool = True) -> str:
+    """Generate expressive neural speech MP3 (base64) using edge-tts Indian English voices."""
+    if not text:
+        return ""
+    try:
+        import edge_tts
+
+        voice = "en-IN-NeerjaNeural" if is_female else "en-IN-PrabhatNeural"
+        rate = "+2%" if is_female else "-4%"
+        pitch = "+4Hz" if is_female else "-4Hz"
+
+        async def _gen():
+            communicate = edge_tts.Communicate(text, voice, rate=rate, pitch=pitch)
+            buf = io.BytesIO()
+            async for chunk in communicate.stream():
+                if chunk["type"] == "audio":
+                    buf.write(chunk["data"])
+            return buf.getvalue()
+
+        try:
+            loop = asyncio.get_event_loop()
+            if loop.is_running():
+                import concurrent.futures
+                with concurrent.futures.ThreadPoolExecutor() as pool:
+                    audio_bytes = pool.submit(lambda: asyncio.run(_gen())).result(timeout=15)
+            else:
+                audio_bytes = loop.run_until_complete(_gen())
+        except RuntimeError:
+            audio_bytes = asyncio.run(_gen())
+
+        return base64.b64encode(audio_bytes).decode("utf-8") if audio_bytes else ""
+    except Exception as e:
+        print(f"edge-tts error: {e}")
+        return ""
 
 
 @st.cache_data(show_spinner=False)
@@ -431,176 +480,216 @@ elif st.session_state.get("talking_mode"):
     import json as _json
     import streamlit.components.v1 as components
 
-    expr_placeholder = st.empty()
+    stage_placeholder = st.empty()
 
-    def render_meddie_stage(expression: str, subtitle: str, talking: bool = False):
+    def render_meddie_stage(expression: str, subtitle: str, audio_b64: str = "", fallback_speech: str = "", is_female: bool = True):
         b64 = get_sprite_b64(expression)
-        anim_class = "meddie-talking" if talking else "meddie-floating"
-        ring_html = '<div class="voice-ring"></div>' if talking else ""
-        expr_placeholder.markdown(f"""
+        safe_sub = html.escape(subtitle)
+        safe_fallback = _json.dumps(fallback_speech[:1400])
+        is_female_js = "true" if is_female else "false"
+        has_audio = "true" if audio_b64 else "false"
+
+        stage_html = f"""
         <style>
-            @keyframes floatIdle {{
-                0%, 100% {{ transform: translateY(0px); }}
-                50% {{ transform: translateY(-10px); }}
+            body {{
+                margin: 0;
+                background: transparent;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
             }}
-            @keyframes talkBounce {{
+            @keyframes floatIdle {{
+                0%, 100% {{ transform: translateY(0px) rotate(0deg); }}
+                50% {{ transform: translateY(-12px) rotate(0.8deg); }}
+            }}
+            @keyframes talkSmooth {{
                 0%, 100% {{ transform: translateY(0px) scale(1); }}
-                25% {{ transform: translateY(-6px) scale(1.03); }}
-                50% {{ transform: translateY(0px) scale(0.99); }}
-                75% {{ transform: translateY(-4px) scale(1.02); }}
+                25% {{ transform: translateY(-7px) scale(1.035); }}
+                50% {{ transform: translateY(-2px) scale(0.99); }}
+                75% {{ transform: translateY(-5px) scale(1.025); }}
             }}
             @keyframes pulseRing {{
-                0% {{ transform: scale(0.92); opacity: 0.75; }}
-                70% {{ transform: scale(1.18); opacity: 0; }}
-                100% {{ transform: scale(1.18); opacity: 0; }}
+                0% {{ transform: scale(0.9); opacity: 0.85; }}
+                75% {{ transform: scale(1.22); opacity: 0; }}
+                100% {{ transform: scale(1.22); opacity: 0; }}
             }}
             .meddie-stage {{
                 display: flex;
                 flex-direction: column;
                 align-items: center;
                 justify-content: center;
-                padding: 20px 16px 10px 16px;
+                padding: 12px 16px;
                 text-align: center;
             }}
             .meddie-avatar-wrap {{
                 position: relative;
-                width: 210px;
-                height: 210px;
+                width: 220px;
+                height: 220px;
                 display: flex;
                 align-items: center;
                 justify-content: center;
             }}
             .voice-ring {{
                 position: absolute;
-                width: 195px;
-                height: 195px;
+                width: 196px;
+                height: 196px;
                 border-radius: 50%;
-                border: 3px solid rgba(168, 85, 247, 0.75);
-                box-shadow: 0 0 28px rgba(168, 85, 247, 0.6);
-                animation: pulseRing 1.4s infinite ease-out;
+                border: 3px solid rgba(168, 85, 247, 0.8);
+                box-shadow: 0 0 32px rgba(168, 85, 247, 0.65);
+                animation: pulseRing 1.3s infinite ease-out;
+                display: none;
             }}
-            .meddie-floating {{
-                width: 190px;
-                animation: floatIdle 3s ease-in-out infinite;
+            .meddie-img {{
+                width: 195px;
+                transition: all 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+                animation: floatIdle 3.2s ease-in-out infinite;
                 filter: drop-shadow(0 12px 24px rgba(124, 58, 237, 0.45));
             }}
-            .meddie-talking {{
-                width: 195px;
-                animation: talkBounce 0.65s ease-in-out infinite;
-                filter: drop-shadow(0 12px 30px rgba(168, 85, 247, 0.75));
+            .meddie-img.talking {{
+                animation: talkSmooth 0.7s ease-in-out infinite;
+                filter: drop-shadow(0 14px 34px rgba(168, 85, 247, 0.85));
+            }}
+            .meddie-title {{
+                color: #FFFFFF;
+                margin: 8px 0 4px 0;
+                font-size: 1.25rem;
+                font-weight: 700;
+            }}
+            .meddie-sub {{
+                color: #C4B5FD;
+                font-size: 0.94rem;
+                margin: 0 0 10px 0;
+            }}
+            audio {{
+                height: 34px;
+                max-width: 280px;
+                opacity: 0.85;
             }}
         </style>
         <div class="meddie-stage">
             <div class="meddie-avatar-wrap">
-                {ring_html}
-                <img src="data:image/png;base64,{b64}" class="{anim_class}" alt="Meddie {expression}"/>
+                <div id="ring" class="voice-ring"></div>
+                <img id="meddie-sprite" src="data:image/png;base64,{b64}" class="meddie-img" alt="Meddie"/>
             </div>
-            <h3 style="color:#FFFFFF; margin:8px 0 4px 0;">🥼 Meddie • {expression.title()}</h3>
-            <p style="color:#C4B5FD; font-size:0.95rem; margin:0;">{subtitle}</p>
+            <div class="meddie-title">🥼 Meddie • {expression.title()}</div>
+            <div id="voice-status" class="meddie-sub">{safe_sub}</div>
+            {f'<audio id="meddie-audio" controls autoplay src="data:audio/mp3;base64,{audio_b64}"></audio>' if audio_b64 else ''}
         </div>
-        """, unsafe_allow_html=True)
+        <script>
+            const sprite = document.getElementById('meddie-sprite');
+            const ring = document.getElementById('ring');
+            const statusEl = document.getElementById('voice-status');
+            const audioEl = document.getElementById('meddie-audio');
+            const hasNeuralAudio = {has_audio};
 
-    current_expr = st.session_state.get("meddie_expression", "happy")
-    render_meddie_stage(current_expr, "Tap the mic below and talk to me, Dr. Kallu!", talking=False)
+            function setTalking(active) {{
+                if (active) {{
+                    sprite.classList.add('talking');
+                    ring.style.display = 'block';
+                }} else {{
+                    sprite.classList.remove('talking');
+                    ring.style.display = 'none';
+                }}
+            }}
 
-    # Native mic input (focused listening -> curious thinking -> expressive reply)
+            if (hasNeuralAudio && audioEl) {{
+                audioEl.onplay = () => {{
+                    setTalking(true);
+                    statusEl.innerText = "🔊 Speaking to Dr. Kallu...";
+                }};
+                audioEl.onended = () => {{
+                    setTalking(false);
+                    statusEl.innerText = "🎙️ Ready! Tap the mic below to reply, Dr. Kallu.";
+                }};
+                audioEl.play().catch(() => {{
+                    statusEl.innerText = "🔊 Tap Play above to hear Meddie!";
+                }});
+            }} else if ({safe_fallback}.length > 0 && 'speechSynthesis' in window) {{
+                function speakFallback(text) {{
+                    window.speechSynthesis.cancel();
+                    const utter = new SpeechSynthesisUtterance(text);
+                    utter.lang = 'en-IN';
+                    const voices = window.speechSynthesis.getVoices();
+                    const wantFemale = {is_female_js};
+                    const pool = voices.filter(v => v.lang.startsWith('en'));
+                    let chosen = wantFemale
+                        ? pool.find(v => /female|heera|neerja|veena|samantha|zira/i.test(v.name))
+                        : pool.find(v => /male|ravi|prabhat|daniel|david/i.test(v.name) && !/female/i.test(v.name));
+                    if (chosen) utter.voice = chosen;
+                    utter.pitch = wantFemale ? 1.1 : 0.88;
+                    utter.rate = wantFemale ? 0.98 : 0.93;
+                    utter.onstart = () => setTalking(true);
+                    utter.onend = () => {{
+                        setTalking(false);
+                        statusEl.innerText = "🎙️ Ready! Tap the mic below to reply, Dr. Kallu.";
+                    }};
+                    window.speechSynthesis.speak(utter);
+                }}
+                if (window.speechSynthesis.getVoices().length === 0) {{
+                    window.speechSynthesis.onvoiceschanged = () => speakFallback({safe_fallback});
+                }} else {{
+                    speakFallback({safe_fallback});
+                }}
+            }}
+        </script>
+        """
+        with stage_placeholder:
+            components.html(stage_html, height=345)
+
+    is_female = voice_gender.startswith("Female")
+
+    # Native mic input
     audio_val = st.audio_input("🎙️ Tap mic to speak to Meddie, Dr. Kallu")
     if audio_val is not None:
         audio_bytes = audio_val.getvalue()
         audio_hash = hash(audio_bytes)
         if st.session_state.get("last_audio_hash") != audio_hash:
             st.session_state.last_audio_hash = audio_hash
-            render_meddie_stage("focused", "🎧 Listening carefully to your voice, Dr. Kallu...", talking=False)
+            render_meddie_stage("focused", "🎧 Listening carefully to your voice, Dr. Kallu...")
             try:
                 spoken_text = engine.transcribe_audio(audio_bytes)
             except Exception as err:
                 spoken_text = None
-                render_meddie_stage("sad", "Oops, I couldn't hear that clearly.", talking=False)
+                render_meddie_stage("sad", "Oops, I couldn't hear that clearly.")
                 st.error(f"Voice error: {err}")
 
             if spoken_text:
-                render_meddie_stage("curious", f"🤔 Thinking about: “{html.escape(spoken_text)}”", talking=False)
+                render_meddie_stage("curious", f"🤔 Thinking about: “{spoken_text}”")
                 messages = current_session.get("messages", [])
                 messages.append({"role": "user", "content": spoken_text})
                 retrieved_docs = engine.retrieve(query=spoken_text, top_k=4)
-                full_response = ""
+                raw_response = ""
                 try:
                     for token in engine.generate_answer_stream(
                         query=spoken_text,
                         context_docs=retrieved_docs,
                         chat_history=messages[:-1],
                         model_name=selected_model,
-                        temperature=0.4,
+                        temperature=0.45,
                         voice_mode=True,
                     ):
-                        full_response += token
+                        raw_response += token
                 except Exception as err:
-                    full_response = f"Hey Dr. Kallu, I had a small hiccup: {err}"
+                    raw_response = f"[EMOTION:sad] Hey Dr. Kallu, I had a small hiccup: {err}"
 
-                reply_expr = detect_meddie_expression(spoken_text, full_response)
+                reply_expr, clean_reply = extract_emotion_and_text(raw_response, spoken_text)
                 st.session_state.meddie_expression = reply_expr
-                messages.append({"role": "assistant", "content": full_response, "sources": retrieved_docs})
+                messages.append({"role": "assistant", "content": clean_reply, "sources": retrieved_docs})
                 save_session(st.session_state.current_session_id, current_session.get("title", "Talking Consultation"), messages)
-                st.session_state.last_spoken_reply = full_response
-                render_meddie_stage(reply_expr, "🔊 Speaking to Dr. Kallu...", talking=True)
+                st.session_state.last_spoken_reply = clean_reply
 
-    raw_reply = st.session_state.pop(
-        "last_spoken_reply",
-        "Hello Dr. Kallu! I am Meddie, your white coat study buddy. Tap the mic and ask me anything!",
-    )
-    speech_text = clean_for_speech(raw_reply)
-    is_female = voice_gender.startswith("Female")
-    safe_speech = _json.dumps(speech_text[:1400])
-    is_female_js = "true" if is_female else "false"
+    raw_reply = st.session_state.pop("last_spoken_reply", None)
+    if raw_reply is None and not st.session_state.get("greeted_once"):
+        st.session_state.greeted_once = True
+        raw_reply = "Hello Dr. Kallu! I am Meddie, your white coat study buddy. Tap the mic and talk to me anytime!"
 
-    components.html(
-        f"""
-        <div id="voice-status" style="text-align:center; color:#A78BFA; font-family:sans-serif; font-size:14px;">
-            🔊 Meddie is speaking...
-        </div>
-        <script>
-            const statusEl = document.getElementById('voice-status');
-            function speakMeddie(text) {{
-                if (!('speechSynthesis' in window)) return;
-                window.speechSynthesis.cancel();
-                const utter = new SpeechSynthesisUtterance(text);
-                utter.lang = 'en-IN';
-                const voices = window.speechSynthesis.getVoices();
-                const wantFemale = {is_female_js};
-
-                const indianVoices = voices.filter(v =>
-                    v.lang === 'en-IN' || v.lang.startsWith('en_IN') || v.name.toLowerCase().includes('india')
-                );
-                const pool = indianVoices.length > 0 ? indianVoices : voices.filter(v => v.lang.startsWith('en'));
-
-                let chosen = null;
-                if (wantFemale) {{
-                    chosen = pool.find(v => /female|heera|neerja|veena|samantha|zira|karen|google/i.test(v.name));
-                    utter.pitch = 1.12;
-                    utter.rate = 0.98;
-                }} else {{
-                    chosen = pool.find(v => /male|ravi|prabhat|daniel|david|alex|hemant/i.test(v.name) && !/female/i.test(v.name));
-                    utter.pitch = 0.88;
-                    utter.rate = 0.93;
-                }}
-                if (!chosen && pool.length > 0) chosen = pool[0];
-                if (chosen) utter.voice = chosen;
-
-                utter.onstart = () => {{ statusEl.innerText = "🔊 Meddie is speaking..."; }};
-                utter.onend = () => {{ statusEl.innerText = "🎙️ Ready! Tap the mic whenever you want to reply, Dr. Kallu."; }};
-                window.speechSynthesis.speak(utter);
-            }}
-
-            if ('speechSynthesis' in window) {{
-                if (window.speechSynthesis.getVoices().length === 0) {{
-                    window.speechSynthesis.onvoiceschanged = () => speakMeddie({safe_speech});
-                }} else {{
-                    speakMeddie({safe_speech});
-                }}
-            }}
-        </script>
-        """,
-        height=35,
+    speech_text = clean_for_speech(raw_reply) if raw_reply else ""
+    audio_b64 = synthesize_neural_speech(speech_text, is_female=is_female) if speech_text else ""
+    current_expr = st.session_state.get("meddie_expression", "happy")
+    render_meddie_stage(
+        current_expr,
+        "🔊 Speaking to Dr. Kallu..." if speech_text else "🎙️ Tap the mic below to talk to me, Dr. Kallu!",
+        audio_b64=audio_b64,
+        fallback_speech=speech_text,
+        is_female=is_female,
     )
 
 # ================= CHAT VIEW =================

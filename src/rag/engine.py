@@ -112,11 +112,13 @@ class RagEngine:
         if voice_mode:
             voice_instructions = (
                 "### 4. Spoken Conversation Rules (CRITICAL)\n"
-                "- You are SPEAKING OUT LOUD directly to Dr. Kallu in a live voice conversation.\n"
+                "- First, on the very first line, output ONLY an emotion tag for your facial expression from this exact list: "
+                "[EMOTION:happy], [EMOTION:loving], [EMOTION:excited], [EMOTION:curious], [EMOTION:confident], [EMOTION:surprised], or [EMOTION:sad]. "
+                "(For example: if Dr. Kallu says she is angry, stressed, or scolds you, choose [EMOTION:sad]; if she corrects you, [EMOTION:curious]; if she thanks you, [EMOTION:happy] or [EMOTION:loving].)\n"
+                "- Then speak naturally OUT LOUD to Dr. Kallu like a warm, expressive human mentor (just like GPT-4o Voice Mode).\n"
+                "- Use natural contractions (I'm, you've, let's), gentle pauses with commas, and genuine emotional warmth and ups-and-downs in tone.\n"
                 "- DO NOT use any markdown, bullet points, asterisks, hashtags, dashes, or emojis.\n"
-                "- NEVER read text verbatim from the context; analyze and synthesize the concept in warm, "
-                "natural, human conversational sentences as if a friendly senior doctor is explaining it face to face.\n"
-                "- Keep replies clear, expressive, and natural to listen to (around 3 to 6 sentences unless she asks for a full essay).\n\n"
+                "- NEVER read textbook text verbatim; analyze the concept and explain it conversationally in 3 to 6 warm spoken sentences.\n\n"
             )
 
         return (
