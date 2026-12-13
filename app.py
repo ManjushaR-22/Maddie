@@ -5,6 +5,7 @@ import re
 import base64
 import asyncio
 import io
+import importlib
 from pathlib import Path
 
 # Ensure root directory is in sys.path
@@ -232,8 +233,12 @@ MOTIVATIONAL_QUOTES = [
 
 
 @st.cache_resource(show_spinner=False)
-def get_engine(_version: int = 3) -> RagEngine:
-    return RagEngine()
+def get_engine(_version: int = 4) -> RagEngine:
+    import src.rag.config as _cfg
+    import src.rag.engine as _eng
+    importlib.reload(_cfg)
+    importlib.reload(_eng)
+    return _eng.RagEngine()
 
 
 def clean_for_speech(text: str) -> str:
@@ -326,7 +331,7 @@ def get_sprite_b64(expression: str) -> str:
     return ""
 
 
-engine = get_engine(3)
+engine = get_engine(4)
 provider = engine.get_active_provider()
 
 # Initialize session management
