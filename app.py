@@ -525,13 +525,29 @@ elif st.session_state.get("talking_mode"):
                 recognition.start();
             }}
 
-            if ('speechSynthesis' in window) {{
+            function speakIndian(text) {{
+                if (!('speechSynthesis' in window)) {{
+                    startListening();
+                    return;
+                }}
                 window.speechSynthesis.cancel();
-                const utter = new SpeechSynthesisUtterance({safe_speech});
-                utter.rate = 1.02;
-                utter.pitch = 1.08;
+                const utter = new SpeechSynthesisUtterance(text);
+                utter.lang = 'en-IN';
+                const voices = window.speechSynthesis.getVoices();
+                const indianVoice = voices.find(v => v.lang === 'en-IN' || v.lang.startsWith('en_IN') || v.name.toLowerCase().includes('india'));
+                if (indianVoice) utter.voice = indianVoice;
+                utter.rate = 1.0;
+                utter.pitch = 1.05;
                 utter.onend = () => {{ startListening(); }};
                 window.speechSynthesis.speak(utter);
+            }}
+
+            if ('speechSynthesis' in window) {{
+                if (window.speechSynthesis.getVoices().length === 0) {{
+                    window.speechSynthesis.onvoiceschanged = () => speakIndian({safe_speech});
+                }} else {{
+                    speakIndian({safe_speech});
+                }}
             }} else {{
                 startListening();
             }}
